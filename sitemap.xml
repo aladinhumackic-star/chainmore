@@ -7,6 +7,9 @@
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://www.chainmore.io/payment-links</loc>
+  </url>
+  <url>
     <loc>https://www.chainmore.io/legal/impressum.html</loc>
     <lastmod>2026-04-28</lastmod>
     <changefreq>yearly</changefreq>

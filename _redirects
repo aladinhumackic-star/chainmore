@@ -14,6 +14,7 @@
 /security        /security.html         200
 /status          /status.html           200
 /docs            /docs.html             200
+/payment-links   /payment-links.html    200
 # docs_url of every API error: https://chainmore.io/errors/<slug>
 /errors          /errors.html           200
 /errors/*        /errors.html           200

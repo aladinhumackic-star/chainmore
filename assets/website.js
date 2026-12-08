@@ -55,6 +55,8 @@
     tab.addEventListener("mouseenter", select); tab.addEventListener("focus", select); tab.addEventListener("click", select);
   });
 
+  if (!get("hero")) return;
+
   const cases = [{input:"card",output:"bank"},{input:"card",output:"usdc"},{input:"usdc",output:"bank"},{input:"usdc",output:"onchain"}];
   let heroIndex = 3, heroTimer = null, heroVisible = true, paused = false;
   const pauseButton = document.querySelector(".motion-toggle");
