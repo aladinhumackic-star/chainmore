@@ -249,12 +249,8 @@ button:disabled { cursor: default; opacity: .45; }
 .payment-links-steps h3 { margin-top: 15px; font-size: 20px; font-weight: 700; }
 .payment-links-steps p { margin-top: 5px; }
 .payment-links-example-note { font-size: 13px; margin-top: 16px; }
-.payment-links-shot { display: block; width: 100%; aspect-ratio: 1.76; border: 1px solid #dce3ec; border-radius: 10px; background: #0f172a; object-fit: cover; object-position: center; }
-.payment-links-checkout-example { margin: 0; }
-.payment-links-shot-checkout { object-fit: contain; }
-.payment-links-checkout-example figcaption { margin-top: 6px; color: #475569; font-size: 13px; }
-.payment-links-checkout-example figcaption a { color: #006d86; font-weight: 650; }
-.payment-links-paid { display: block; width: 100%; margin-top: 12px; border: 1px solid #dce3ec; border-radius: 6px; }
+.payment-links-shot { display: block; width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: 12px; }
+.payment-links-shot-link { display: block; border-radius: 12px; }
 .payment-links-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); gap: 24px clamp(36px, 8vw, 115px); }
 .payment-links-split p { max-width: 60ch; }
 .payment-links-networks { margin-block: 18px; border-top: 1px solid #dce3ec; }
