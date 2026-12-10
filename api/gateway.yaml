@@ -2657,10 +2657,9 @@ components:
     DashboardNotificationPreferencesInput:
       type: object
       description: |
-        Merchant-user dashboard notification-routing preferences. This
-        contract stores dashboard signal routing only; it does not
-        configure or claim email, Slack, pager, or provider-side
-        delivery.
+        Merchant-user notification preferences. Dashboard signals remain
+        mode-scoped. The paid checkout link email choice applies to the
+        merchant account and covers only eligible live payments.
       required:
         - payment_exceptions_enabled
         - webhook_failures_enabled
@@ -2676,19 +2675,24 @@ components:
         minimum_severity:
           type: string
           enum: [watch, action_required]
+        paid_link_email_enabled:
+          type: boolean
+          description: Explicitly opt in or out of live payment emails from either mode. Omit to keep the current choice.
 
     DashboardNotificationPreferencesView:
       type: object
       description: |
         Saved dashboard notification-routing preferences for the
-        authenticated merchant and mode. `source=default` means no
-        merchant-saved preference row exists yet.
+        authenticated merchant and mode. `source=default` means no saved
+        settings row exists for that mode. The paid checkout link email
+        choice is the same in both modes.
       required:
         - mode
         - payment_exceptions_enabled
         - webhook_failures_enabled
         - account_review_enabled
         - minimum_severity
+        - paid_link_email_enabled
         - source
         - generated_at
       properties:
@@ -2704,6 +2708,14 @@ components:
         minimum_severity:
           type: string
           enum: [watch, action_required]
+        paid_link_email_enabled:
+          type: boolean
+          description: The account's saved opt-in. This value does not indicate delivery or provider availability.
+        paid_link_email_availability:
+          type: string
+          enum: [available, unavailable, unknown]
+          readOnly: true
+          description: Returned by GET only. Reports the running worker's paid-link mail activation independently of merchant opt-in. It is not a delivery or recipient guarantee.
         source:
           type: string
           enum: [default, merchant]
@@ -5424,10 +5436,8 @@ paths:
       security:
         - dashboardSession: []
       description: |
-        Merchant- and mode-scoped saved dashboard notification
-        preferences. This endpoint returns dashboard signal-routing
-        preferences only. It does not claim that email, Slack, pager,
-        or provider-side delivery is configured.
+        Read mode-scoped dashboard signal preferences and the account-wide
+        opt-in for paid live checkout link email.
       parameters:
         - $ref: "#/components/parameters/CorrelationID"
       responses:
@@ -5445,9 +5455,10 @@ paths:
       description: |
         Merchant-scoped control-plane action. The caller must be an
         owner/admin dashboard user. The endpoint persists dashboard
-        signal-routing preferences and writes account audit evidence,
-        but it does not configure email, Slack, pager, provider-side
-        delivery, or hidden operator routing.
+        signal-routing preferences and the optional account-wide paid live
+        checkout link email choice. Saving the choice records account
+        audit evidence. Enabling it does not send mail for existing
+        payments.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/CorrelationID"
@@ -5698,6 +5709,58 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/DashboardPaymentsPage" }
         '401': { $ref: "#/components/responses/Unauthorized" }
+
+  /v1/dashboard/exports/accounting-invoices:
+    post:
+      summary: Read original checkout-link invoices for an Excel export.
+      operationId: readAccountingLinkInvoices
+      description: |
+        Read-only batch from the accepted checkout link for the authenticated
+        merchant and dashboard mode. Requires the same role as payments export.
+        Direct API payments without a checkout link are omitted. An unverifiable
+        link binding returns empty amount and currency. Machine CSVs are unchanged.
+      security:
+        - dashboardSession: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: X-ChainMore-Dashboard-Mode
+          in: header
+          required: true
+          schema: { type: string, enum: [test, live] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payment_ids]
+              properties:
+                payment_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 5000
+                  items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Invoice amount in original minor units and original currency.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [invoices]
+                properties:
+                  invoices:
+                    type: array
+                    items:
+                      type: object
+                      required: [payment_id, amount_minor, currency]
+                      properties:
+                        payment_id: { type: string, format: uuid }
+                        amount_minor: { type: string }
+                        currency: { type: string, enum: [USD, ''] }
+        '400': { $ref: "#/components/responses/BadRequest" }
+        '401': { $ref: "#/components/responses/Unauthorized" }
+        '403': { $ref: "#/components/responses/Forbidden" }
 
   /v1/dashboard/payments/export.csv:
     get:
