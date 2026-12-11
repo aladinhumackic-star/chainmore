@@ -262,6 +262,8 @@ button:disabled { cursor: default; opacity: .45; }
 .payment-links-business li { color: #475569; }
 .payment-links-start { margin: 0; padding-inline-start: 22px; list-style: decimal; }
 .payment-links-start li + li { margin-top: 12px; }
+.payment-links-after { margin-top: 20px; }
+.payment-links-after strong { color: #0f172a; font-weight: 700; }
 .payment-links-split .payment-links-primary { margin-top: 18px; }
 .payment-links-home { padding: 38px 0; background: #f1f5f9; }
 .payment-links-home .payment-links-wrap { display: flex; gap: 22px 40px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
