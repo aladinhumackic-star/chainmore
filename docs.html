@@ -51,7 +51,7 @@
 <li><strong>What your customers can pay with.</strong> A USD link can offer USDC on Ethereum, Arbitrum, Base and Polygon, and USDT on Ethereum, Arbitrum and BNB Chain. Direct USDT on TRON requires separate activation. The checkout shows only the options available for that link, based on your receiving targets and account settings. If a customer cannot pay directly, the checkout can offer a network switch when an enabled route to one of your receiving targets is available. Card payments exist only for EUR links in test mode; a live EUR link has no payment method.</li>
 <li><strong>Fees.</strong> ChainMore's fee depends on the payment method and your agreement with us. Part of it can be added on top of the invoice for the customer, part can be deducted from what you receive. On routes that collect fees at payment, both portions are taken once in that payment. For direct USDT on TRON, where fee billing is enabled, the wallet pays you directly and ChainMore bills both portions together later. The checkout shows the customer the total before they confirm. The customer's wallet pays the network fee.</li>
 </ul>
-<p class="note"><strong>Test mode uses real money for stablecoins.</strong> You can create and open a test link without paying and trigger a separate <a href="#webhooks">signed test webhook</a>. Completing a USDT or USDC payment in test mode uses real tokens on mainnet and incurs network fees. Test with small amounts and a wallet you control.</p>
+<p class="note"><strong>Test mode uses real money for stablecoins.</strong> Paying a test link spends real tokens and network fees. API simulations are currently disabled. You can still <a href="/quickstart.html#verify-the-signed-callback">check a signed test webhook</a> without paying a link.</p>
 </section>
 <section id="quickstart"><h2><span class="step">1</span>Create a payment</h2><div class="endpoint"><span class="method">POST</span><code>/v1/checkout/links</code></div><p>When a customer wants to pay, your server sends this request. <code>amount_minor</code> is the amount in cents: 1000 means USD 10.00. For a stablecoin payment, the link today asks for the same number of tokens before fees: USD 10.00 asks for 10 USDT or 10 USDC, plus any fee the customer pays. That is the token amount requested, not an exchange rate.</p>
 <pre aria-label="Create checkout link example"><code>curl https://api.chainmore.io/v1/checkout/links \
@@ -67,7 +67,7 @@
   }'</code></pre>
 <ul>
 <li><code>Idempotency-Key</code> is required on every POST, PUT, PATCH and DELETE. Use one key per order. If a response gets lost, send the same request with the same key: you get the same link back instead of a second one. The repeat does not contain the checkout token, so store the token from the first response before you send the customer to the checkout.</li>
-<li><code>merchant_order_id</code> is your own order number. Send it with every link: it keeps an order from being paid twice, even if you create more than one link for it. Use a new number for each order. It is unique per account across test and live mode, so a number you used in test mode cannot be paid in live mode. It comes back in every webhook, so you can match the payment to the order. Allowed: letters, digits and <code>. _ : -</code>, up to 128 characters.</li>
+<li><code>merchant_order_id</code> is your own order number. Send it with every link: it keeps an order from being paid twice, even if you create more than one link for it. The first link the customer pays binds the order; the other links for it can no longer be paid. ChainMore does not compare amounts between links of the same order, so give every link for one order the same amount and currency. Use a new number for each order. It is unique per account across test and live mode, so a number you used in test mode cannot be paid in live mode. It comes back in every webhook, so you can match the payment to the order. Allowed: ASCII letters (A–Z, a–z), digits (0–9), spaces and <code>. _ : - /</code>, up to 128 characters. Repeated spaces are stored as one.</li>
 <li><code>return_url</code> is optional and must start with <code>https://</code>. After a successful payment the checkout shows a button back to this address.</li>
 </ul>
 <p>The response contains <code>checkout_link_id</code>, <code>checkout_token</code> and <code>available_payment_methods</code>. Save the link ID with your order. The token comes only in the first response. An unbound link created through this API expires after 24 hours. In the dashboard, you can choose 24 hours, 7, 14 or 30 days. Entering an invoice reference preselects 14 days unless you have already chosen a different duration.</p>
@@ -79,7 +79,7 @@
 </ul></section>
 <section id="open-checkout"><h2><span class="step">2</span>Send the customer to the checkout</h2><p>Redirect the customer to this address, with the token URL-encoded:</p><pre><code>https://checkout.chainmore.io/checkout/?token=&lt;checkout_token&gt;</code></pre><p>The checkout does the rest: it shows the payment methods for this link and guides the customer through the wallet steps. Open it as a full page or in a new tab. It does not work inside an iframe on your site. Never put your API key in this URL.</p></section>
 <section id="webhooks"><h2><span class="step">3</span>Receive the result</h2>
-<p>Add your endpoint in the dashboard under <a href="https://app.chainmore.io/webhooks">Webhooks</a>. It must be a public <code>https</code> address. You get a signing secret that starts with <code>whsec_</code>; it is shown once. Endpoints and keys are managed in the dashboard only. An API key gets <code>401 wrong_auth_kind</code> there; only sending a test event also works with an API key. Endpoints belong to a mode as well: a test payment goes to a test endpoint, a live payment to a live endpoint.</p>
+<p>Add your endpoint in the dashboard under <a href="https://app.chainmore.io/webhooks">Webhooks</a>. It must be a public <code>https</code> address. You get a signing secret that starts with <code>whsec_</code>; it is shown once. Endpoints and keys are managed in the dashboard only. An API key gets <code>401 wrong_auth_kind</code> there; sending a test event and reading missed events (<code>GET /v1/webhook_endpoints/{id}/missed-events</code>) also work with an API key. Copy the endpoint ID from its card in the dashboard. Endpoints belong to a mode as well: a test payment goes to a test endpoint, a live payment to a live endpoint.</p>
 <p>When a payment has arrived, we send a <code>POST</code> to your endpoint. The JSON body has <code>event_type</code>, <code>event_id</code>, <code>merchant_order_id</code> and the payment ID.</p>
 <p>Ship the order on <code>payment.settled</code>. It comes for every way to pay: USDT and USDC, on the same network or across networks. If you sent no <code>merchant_order_id</code>, the field holds the <code>checkout_link_id</code>.</p>
 <p>Want to credit a balance earlier? On payments that arrive on Arbitrum, payments sent to Base from another network, and eligible direct USDC payments on Base, <code>payment.funds_confirmed</code> can come before finality. Your endpoint gets it only if its events list names it. Event names are not checked when you save the endpoint: a misspelled name receives nothing. An empty list means <code>payment.settled</code> only and a list replaces that, so use <code>payment.settled, payment.funds_confirmed</code>. A payment may have no such event, and it promises no time. <code>payment.funds_confirmation_revoked</code> takes the credit back and needs no entry of its own. Hold shipping and withdrawals until <code>payment.settled</code>. That risk stays with you.</p>
@@ -111,7 +111,7 @@ function signedWith(secret, timestamp, body, signature) {
   return got.length === want.length &amp;&amp; crypto.timingSafeEqual(got, want);
 }
 
-app.post("/chainmore/webhook", express.raw({ type: "application/json" }), (req, res) =&gt; {
+app.post("/chainmore/webhook", express.raw({ type: "application/json" }), async (req, res) =&gt; {
   const timestamp = req.get("X-ChainMore-Timestamp") ?? "";
   const signatures = [req.get("X-ChainMore-Signature"), req.get("X-ChainMore-Signature-Previous")].filter(Boolean);
   const valid = secrets.some((secret) =&gt; signatures.some((signature) =&gt; signedWith(secret, timestamp, req.body, signature)));
@@ -121,13 +121,22 @@ app.post("/chainmore/webhook", express.raw({ type: "application/json" }), (req, 
   const event = JSON.parse(req.body);
   if (event.test_event) return res.sendStatus(200); // "Send test event": nothing is paid
   if (event.event_type === "payment.settled") {
-    markOrderPaid(event.merchant_order_id, event.event_id); // safe to run twice
+    // Your database function must commit before you return 2xx.
+    try {
+      await creditOrderOnce({
+        merchantId: event.merchant_id, paymentId: event.payment_id,
+        orderId: event.merchant_order_id, amount: event.amount, eventId: event.event_id
+      });
+    } catch {
+      return res.sendStatus(503); // No durable result yet. Retry safely.
+    }
   }
   res.sendStatus(200);
 });</code></pre>
+<p><code>creditOrderOnce</code> is a function you implement. This handler is for live settlements. Use separate endpoints, secrets and records for test and live payments. Match the merchant, order, amount and currency to your saved order. In one database transaction, insert the payment with a unique constraint on <code>(merchant_id, payment_id)</code> and credit the matching order only on the first insert. If an early credit exists, finalize it without adding it again. A verified duplicate of the same payment is a successful no-op. Flag mismatches for review without crediting or shipping. If you ship goods, queue fulfillment once in that same transaction.</p>
 <ul>
 <li>Answer with a 2xx status within 10 seconds. Any other answer, 4xx included, counts as failed. Redirects are not followed: a 3xx counts as failed too. We try again after 1 second, 5 seconds, 30 seconds, 5 minutes and 30 minutes. After that the delivery stays failed and you can send it again in the dashboard under Deliveries.</li>
-<li>The same event can reach you more than once. Process each <code>event_id</code> once, and make "mark order paid" safe to run twice: a resend from the dashboard gets a new <code>event_id</code>.</li>
+<li>Store each verified <code>event_id</code> durably and credit each <code>payment_id</code> only once, even if a dashboard resend has a new <code>event_id</code>.</li>
 <li>Events can arrive in any order, for example <code>payment.settled</code> before <code>payment.funds_confirmed</code>. Keep one state per <code>payment_id</code> and credit it once.</li>
 <li>Each event goes to one endpoint of its mode. An endpoint that lists the event comes before one with an empty list; among equals, the oldest one gets it.</li>
 <li>"Send test event" in the dashboard sends a signed <code>payment.settled</code> with <code>"test_event": true</code> and made-up IDs. Answer 2xx and do not mark anything paid or ship anything for it.</li>
@@ -144,6 +153,14 @@ app.post("/chainmore/webhook", express.raw({ type: "application/json" }), (req, 
 <li><strong>Failed or expired.</strong> For <code>failed</code> or <code>expired</code>, keep your original order reference. Check the reason and reconcile any transfer evidence before asking for another payment.</li>
 </ul>
 <p>If a create request times out, repeat the same <code>POST</code> with the same body and <code>Idempotency-Key</code>. Store the first checkout URL securely with the order. For a bound link, follow its existing <code>payment_id</code> even after the link expires. If you lost the URL, follow the <a href="#quickstart">checkout-link recovery steps</a>.</p>
+<h3 id="daily-csv">Daily CSV</h3>
+<p>For exports, select <strong>Can read accounting data</strong> when creating a key. For <code>403 accounting_read_required</code>, create a new key with that permission. Keep it on your server as <code>ACCOUNTING_KEY</code>. This example prints yesterday’s confirmed credits in UTC for the key’s mode. Simulations and card payments add no rows.</p>
+<pre aria-label="Export yesterday’s credits"><code>today=$(date -u +%F)
+day=$(python3 -c "from datetime import date, timedelta; print(date.fromisoformat('$today') - timedelta(days=1))")
+curl --fail-with-body --get https://api.chainmore.io/v1/accounting/export.csv \
+  -H "Authorization: Bearer ${ACCOUNTING_KEY}" \
+  --data-urlencode "recorded_from=${day}T00:00:00Z" \
+  --data-urlencode "recorded_to=${today}T00:00:00Z"</code></pre>
 </section>
 <section id="go-live"><h2><span class="step">5</span>Go live</h2>
 <ol>

@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quickstart | ChainMore</title>
+  <meta name="description" content="Start a ChainMore payment integration: find your account details, check test webhook delivery, verify the signed callback and recover a missed settlement notification.">
+  <link rel="canonical" href="https://chainmore.io/quickstart.html">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <style>
+    :root{color-scheme:light;--navy:#0f172a;--cyan:#00bfe6;--muted:#526278}
+    *{box-sizing:border-box}html{scroll-padding-top:88px}body{margin:0;color:var(--navy);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f7f9fc}
+    a{color:#007c99;text-underline-offset:4px}a:focus-visible,summary:focus-visible{outline:3px solid var(--cyan);outline-offset:4px}
+    header{position:sticky;top:0;z-index:50;background:var(--navy);color:white;border-bottom:1px solid #29344a}
+    .bar{max-width:1240px;margin:auto;min-height:72px;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;gap:20px}
+    .brand{display:flex;align-items:center;gap:10px;color:white;text-decoration:none;font-size:22px;font-weight:700}.brand img{width:30px}
+    nav{display:flex;gap:24px;align-items:center;flex-wrap:wrap}nav a{color:#cbd5e1;text-decoration:none;font-size:14px}.nav-cta{color:#0f172a;background:#00d4ff;padding:9px 16px;border-radius:8px}
+    .intro{max-width:1240px;margin:auto;padding:56px 24px 32px}.eyebrow{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#007c99;font-weight:700}
+    h1{font-size:clamp(36px,5vw,60px);line-height:1.08;letter-spacing:-.04em;margin:12px 0 20px}h2{font-size:28px;line-height:1.2;letter-spacing:-.025em}h3{font-size:19px;margin:0 0 12px}p{margin:0 0 16px}
+    .intro>p{font-size:19px;max-width:720px;color:var(--muted)}.links{display:flex;gap:18px;flex-wrap:wrap;margin:24px 0 0}
+    .layout{max-width:1240px;padding:0 24px 48px;margin:auto;display:grid;grid-template-columns:210px minmax(0,1fr);gap:36px}
+    .contents{align-self:start;position:sticky;top:96px;padding:16px 0}.contents a{display:block;padding:8px 0;font-size:14px;text-decoration:none;color:var(--muted)}.contents strong{font-size:12px;letter-spacing:.08em;text-transform:uppercase}
+    .guide{min-width:0;background:white;padding:0 32px;border-top:1px solid #dce4ee}.guide section{border-bottom:1px solid #dce4ee;padding:32px 0;scroll-margin-top:90px}
+    .step{display:inline-grid;place-items:center;width:30px;height:30px;margin-right:10px;background:#d9f8ff;color:#00758d;border-radius:8px;font-size:14px}
+    .note{border-left:3px solid #00bfe6;padding:12px 16px;background:#f0fbfd;color:#34465b;font-size:14px}
+    pre{overflow:auto;background:#101a2c;color:#e2e8f0;border-radius:10px;padding:22px;font-size:13px;line-height:1.7;tab-size:2}code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}p code,li code{background:#eef3f8;padding:2px 5px;border-radius:4px;overflow-wrap:anywhere}
+    ul{padding-left:20px}li{margin-bottom:8px}.endpoint{display:flex;gap:10px;flex-wrap:wrap;font-size:13px;margin-bottom:16px}.method{color:#00758d;font-weight:700}
+    .tablewrap{overflow-x:auto;margin:0 0 16px}table{border-collapse:collapse;width:100%;min-width:560px;font-size:14px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid #dce4ee;vertical-align:top}th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+    .payment-timing{min-width:0}.payment-timing code{overflow-wrap:anywhere}
+    .reference-title{max-width:1240px;margin:auto;padding:24px}.reference-title p{color:var(--muted);max-width:720px}
+    #reference{background:white;border-top:1px solid #dce4ee;scroll-margin-top:72px}#redoc-container{min-height:300px}
+    footer{padding:32px 24px;background:var(--navy);color:#94a3b8;font-size:13px}footer>div{max-width:1192px;margin:auto;display:flex;gap:24px;justify-content:space-between;flex-wrap:wrap}footer a{color:#cbd5e1}
+    @media(max-width:760px){.bar{align-items:flex-start;gap:12px;padding:14px 18px}.brand{font-size:19px}nav{gap:12px}nav a{font-size:12px}.nav-cta{display:none}.intro{padding:32px 18px 24px}.layout{display:block;padding:0 18px 24px}.contents{position:static;display:flex;gap:14px;flex-wrap:wrap;padding:0 0 18px}.contents strong{width:100%}.contents a{padding:0}.guide section{padding:20px}pre{padding:16px;font-size:12px}}
+    @media(max-width:760px){.guide{padding:0 18px}.guide section{padding:24px 0}}
+    @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+      .guide h2{margin-top:0}.lede{font-size:19px;max-width:760px;color:var(--muted)}
+  </style>
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="/"><img src="/assets/chainmore-mark.svg" alt="">ChainMore</a><nav aria-label="Documentation"><a href="/docs">Integration guide</a><a href="/errors">Error codes</a><a href="/docs#reference">API reference</a><a href="https://app.chainmore.io" class="nav-cta">Dashboard ↗</a></nav></div></header>
+<main>
+<div class="intro"><span class="eyebrow">ChainMore / Developers</span><h1>Start a payment integration</h1><p class="lede">Start by verifying a signed test webhook without moving funds. API simulations are currently disabled. Paying a stablecoin checkout link can spend real tokens and network fees even with a test key.</p></div>
+<div class="layout">
+<aside class="contents" aria-label="Quickstart contents"><strong>Quickstart</strong><a href="#find-your-account-details">Find your account details</a><a href="#choose-the-amount-unit">Choose the amount unit</a><a href="#run-a-funds-free-api-simulation">API simulation (currently disabled)</a><a href="#verify-the-signed-callback">Verify the signed callback</a><a href="#recover-a-missing-settlement-notification">Recover a missing settlement notification</a><a href="/docs">Integration guide</a></aside>
+<div class="guide">
+<p class="note">To test delivery without spending funds, use <strong>Send test event</strong> on your test webhook. The <a href="#verify-the-signed-callback">receiver below</a> verifies the signature and returns 204 for this event. It does not create a payment or a simulation receipt. Never pay a checkout link to test this step.</p>
+<section id="find-your-account-details"><h2>Find your account details</h2>
+<p>After accepting your invitation and signing in, switch the dashboard to <strong>Test</strong>.</p>
+<ol><li>Copy your <strong>Merchant ID</strong> from <strong>Settings → Account preferences</strong>. Keep it as your account reference. The simulation endpoints identify your account from the API key. The regular direct payment API for <code>POST /v1/payments</code> requires your merchant ID in the body and checks it against your key.</li><li>In <strong>API keys</strong>, create a test key. Store the <code>cm_test_…</code> secret on your server when it is displayed. The key must stay out of browser-side code and client logs.</li><li>In <strong>Webhooks</strong>, register or choose an active <strong>Test</strong> endpoint. Your server needs an HTTPS receiver and the signing secret shown by the dashboard. The receiver below can run behind your HTTPS proxy. Select <code>payment.settled</code> or leave the endpoint’s event filter empty. This makes the endpoint eligible for a settlement-style test. The delivered event uses <code>payment.simulated</code> so live settlement handlers can distinguish it.</li></ol>
+</section>
+<section id="choose-the-amount-unit"><h2>Choose the amount unit</h2>
+<div class="tablewrap"><table><thead><tr><th>Operation</th><th>Currency</th><th>Example amount</th></tr></thead><tbody><tr><td>API payment simulation</td><td>USD</td><td><code>1000</code> means USD 10.00 in cents</td></tr><tr><td>Regular checkout link, <code>POST /v1/checkout/links</code></td><td>USD</td><td><code>1000</code> means USD 10.00 in cents</td></tr><tr><td>Direct native USDC payment, <code>POST /v1/payments</code> with <code>payment_method: usdc</code></td><td>USDC</td><td><code>10000000</code> means 10 USDC in base units, with six decimals</td></tr></tbody></table></div>
+<p>For example, the amounts and account fields in a direct USDC payment request are:</p>
+<pre aria-label="JSON example"><code>{
+  "merchant_id": "replace-with-your-merchant-id",
+  "merchant_order_id": "direct-usdc-example-42",
+  "payment_method": "usdc",
+  "currency": "USDC",
+  "amount_minor": 10000000
+}</code></pre>
+<p>This JSON illustrates the unit. The direct payment path uses your authorized receiving target and the active provider profile for the key’s mode. Use the simulation below for a funds-free test. <a href="https://chainmore.io/docs.html#reference">Regular payment API reference</a></p>
+</section>
+<section id="run-a-funds-free-api-simulation"><h2>Run a funds-free API simulation</h2>
+<p>Run this example only when API simulations are enabled. Start your receiver before running this example, which creates and confirms the order. To use the sample receiver, first follow <a href="#verify-the-signed-callback">Verify the signed callback</a> below.</p>
+<p>Set <code>CHAINMORE_API_KEY</code> in your server environment to the test key you created. The example uses the only eligible endpoint automatically. If you have more than one, it prints their IDs and host origins. Copy the ID for your endpoint from its <strong>Webhooks</strong> card, set <code>CHAINMORE_TEST_WEBHOOK_ENDPOINT_ID</code> and run the example again. Use the ID to distinguish endpoints that share a host. The lookup excludes URL paths and query strings. The example works with Python 3 and uses only the standard library.</p>
+<p>The default order reference is <code>api-simulation-001</code>. Reusing that reference and the same inputs resumes the same order. Set <code>CHAINMORE_TEST_ORDER_ID</code> to a new reference to create a different order. Use the same values when retrying a request with an uncertain outcome. A local integration harness can set <code>CHAINMORE_API_BASE</code> to its supplied loopback address.</p>
+<pre aria-label="Funds-free simulation example"><code>python3 - &lt;&lt;'PYCODE'
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+
+base = os.environ.get("CHAINMORE_API_BASE", "https://api.chainmore.io").rstrip("/")
+key = os.environ.get("CHAINMORE_API_KEY", "")
+reference = os.environ.get("CHAINMORE_TEST_ORDER_ID", "api-simulation-001")
+if not key.startswith("cm_test_"):
+    raise SystemExit("Set CHAINMORE_API_KEY to a test API key.")
+location = urllib.parse.urlsplit(base)
+is_local = location.scheme == "http" and location.hostname in ("127.0.0.1", "::1", "localhost")
+if base != "https://api.chainmore.io" and (
+    not is_local or location.username or location.password or location.path
+    or location.query or location.fragment
+):
+    raise SystemExit("Use the ChainMore API origin or the supplied local fixture.")
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+client = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+def api(method, path, body=None, request_key=None):
+    headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if request_key is not None:
+        headers["Idempotency-Key"] = request_key
+    request = urllib.request.Request(
+        base + path,
+        data=None if body is None else json.dumps(body).encode("utf-8"),
+        headers=headers,
+        method=method,
+    )
+    try:
+        with client.open(request, timeout=15) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        try:
+            code = json.load(error).get("code", "unknown")
+        except (ValueError, AttributeError):
+            code = "unknown"
+        raise SystemExit(f"{method} {path}: HTTP {error.code} ({code})")
+
+collection = "/v1/checkout_simulations"
+endpoint = os.environ.get("CHAINMORE_TEST_WEBHOOK_ENDPOINT_ID")
+if not endpoint:
+    candidates = api("GET", collection + "/webhook_endpoints")["items"]
+    if not candidates:
+        raise SystemExit("In Webhooks, enable a Test endpoint with payment.settled or an empty filter, then retry.")
+    if len(candidates) &gt; 1:
+        for item in candidates:
+            print(item["endpoint_id"], item["origin"])
+        raise SystemExit("Select an active test endpoint and set CHAINMORE_TEST_WEBHOOK_ENDPOINT_ID.")
+    endpoint = candidates[0]["endpoint_id"]
+
+created = api("POST", collection, {
+    "merchant_order_id": reference,
+    "amount_minor": 1000,
+    "webhook_endpoint_id": endpoint,
+}, request_key="simulation:" + reference)
+
+if created.get("simulation") is not True:
+    raise SystemExit("Expected a simulation order.")
+order_id = created["order_id"]
+order_path = collection + "/" + urllib.parse.quote(order_id, safe="")
+api("POST", order_path + "/confirm")
+result = api("GET", order_path)
+receipt = result["receipt"]
+if result.get("simulation") is not True or result.get("state") != "completed":
+    raise SystemExit("The simulation has no completed receipt.")
+if receipt["currency"] != "USD" or receipt["amount_minor"] != 1000:
+    raise SystemExit("The simulated receipt has a different amount.")
+print("Simulation order:", order_id)
+print("Merchant order reference:", reference)
+print("Simulated receipt:", receipt["receipt_id"])
+print("Expected event:", result["event_id"])
+PYCODE</code></pre>
+<p>Delivery runs in the background. Match the signed <code>payment.simulated</code> event’s <code>merchant_order_id</code>, <code>receipt_id</code> and <code>event_id</code> to the example output. In <strong>Webhooks → Deliveries</strong>, stay in <strong>Test</strong> mode and look for the printed event ID to check whether delivery is pending or your server returned a success status. A pending attempt is still in the queue. The dashboard’s <strong>Send test event</strong> action only tests the connection.</p>
+<p>The event carries <code>simulation: true</code>, <code>test_event: true</code> and <code>mode: &quot;test&quot;</code>. Keep these events in your test data and exclude them from player balances, order fulfilment and production accounting. Repeating confirmation returns the same receipt and leaves the original event intact. If confirmation returns <code>409 invalid_state</code> because the selected test endpoint was disabled, re-enable that endpoint and confirm the same order again. The refused confirmation leaves the order open and emits no event.</p>
+</section>
+<section id="verify-the-signed-callback"><h2>Verify the signed callback</h2>
+<p>Use the raw request body before JSON parsing. The <code>X-ChainMore-Timestamp</code> header is an RFC 3339 timestamp. ChainMore signs the timestamp, a dot and the exact body bytes with HMAC-SHA256 using the endpoint’s full signing secret. Compare the hexadecimal value in <code>X-ChainMore-Signature</code> in constant time and reject a timestamp outside your five-minute window. Verify before acting on the body.</p>
+<p>Set <code>CHAINMORE_WEBHOOK_SECRET</code> to the signing secret from the <strong>Test</strong> endpoint. In another terminal on your receiver host, run the example below. Point your HTTPS proxy for the test webhook at <code>http://127.0.0.1:8080/chainmore</code> and register the corresponding public HTTPS URL in <strong>Webhooks</strong>. The proxy must forward the raw POST body with a valid <code>Content-Length</code> and preserve <code>X-ChainMore-Timestamp</code>, <code>X-ChainMore-Signature</code> and <code>X-ChainMore-Event-ID</code>. Run the receiver before confirming the order. The receiver prints one JSON record per accepted simulation result with the event ID, the order reference and the simulated receipt ID, then responds with HTTP 204. It answers other verified events, such as <strong>Send test event</strong>, with HTTP 204 and records nothing.</p>
+<pre aria-label="Signed callback receiver example"><code>python3 - &lt;&lt;'PYCODE'
+from datetime import datetime, timezone
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+
+secret = os.environ.get("CHAINMORE_WEBHOOK_SECRET")
+if not secret:
+    raise SystemExit("Set CHAINMORE_WEBHOOK_SECRET to your test endpoint signing secret.")
+
+def read_simulation_event(raw_body, timestamp, signature, signing_secret):
+    sent_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    if sent_at.tzinfo is None or abs((datetime.now(timezone.utc) - sent_at).total_seconds()) &gt; 300:
+        raise ValueError("Stale callback timestamp")
+    signed = timestamp.encode("ascii") + b"." + raw_body
+    expected = hmac.new(signing_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise ValueError("Invalid callback signature")
+    event = json.loads(raw_body)
+    if event.get("event_type") != "payment.simulated":
+        return None  # Verified, but no simulation result: acknowledge only.
+    if (event.get("simulation") is not True
+            or event.get("test_event") is not True
+            or event.get("mode") != "test"):
+        raise ValueError("Expected a simulated payment result")
+    return event
+
+class Receiver(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/chainmore":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers["Content-Length"])
+            if not 0 &lt; length &lt;= 65536:
+                raise ValueError("Invalid body length")
+            self.connection.settimeout(5)
+            event = read_simulation_event(
+                self.rfile.read(length),
+                self.headers["X-ChainMore-Timestamp"],
+                self.headers["X-ChainMore-Signature"],
+                secret,
+            )
+            if event is None:
+                self.send_response(204)
+                self.end_headers()
+                return
+            result = {field: event[field] for field in ("event_id", "merchant_order_id", "receipt_id")}
+            if self.headers["X-ChainMore-Event-ID"] != result["event_id"]:
+                raise ValueError("Mismatched event ID")
+        except (ValueError, TypeError, AttributeError, KeyError, OSError):
+            self.send_error(400)
+            return
+        print(json.dumps(result), flush=True)
+        self.send_response(204)
+        self.end_headers()
+
+HTTPServer(("127.0.0.1", 8080), Receiver).serve_forever()
+PYCODE</code></pre>
+<p>Treat the receipt as simulated even when the amount and merchant order reference match your test scenario. When integrating real payments, reconcile the verified confirmation with your merchant order and keep the accounting action idempotent on your order and the actual payment ID. A delivery attempt is not a new payment.</p>
+</section>
+<section id="recover-a-missing-settlement-notification"><h2>Recover a missing settlement notification</h2>
+<p>If you registered your webhook after a payment settled, query <code>GET /v1/webhook_endpoints/{id}/missed-events</code> with your merchant API key and a <code>since</code> value in RFC 3339 format within the past 90 days. Use a key for the same mode as the endpoint. The signed response lists verified settlements that have no initial delivery. Verify the timestamp and signature over the raw response bytes using the selected endpoint’s signing secret before parsing the response. This response is a page of records with an <code>events</code> array. Use the same <code>since</code> and follow each <code>next_cursor</code> until it is absent, even if an intermediate page has no events.</p>
+<p>Use the dashboard’s recovery action on a single payment to queue its signed <code>payment.settled</code> event. Repeating the action for the same endpoint returns the existing queue entry. If a normal delivery already exists, use <strong>Webhooks → Deliveries</strong> to inspect and resend it. Process each verified settlement once per payment ID, whether you saw it in a list or received it over a webhook.</p>
+</section>
+</div></div>
+</main>
+<footer><div><span>© 2026 Chainmore OÜ</span><span><a href="/">Homepage</a> · <a href="/docs">Docs</a> · <a href="/security">Security</a> · <a href="/status">Status</a> · <a href="/#contact">Contact</a></span></div></footer>
+</body>
+</html>
