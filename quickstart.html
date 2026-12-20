@@ -58,9 +58,9 @@
   "currency": "USDC",
   "amount_minor": 10000000
 }</code></pre>
-<p>This JSON illustrates the unit. The direct payment path uses your authorized receiving target and the active provider profile for the key’s mode. Use the simulation below for a funds-free test. <a href="https://chainmore.io/docs.html#reference">Regular payment API reference</a></p>
+<p>This JSON illustrates the unit. The direct payment path uses your authorized receiving target and the active provider profile for the key’s mode. For a funds-free delivery check, send a test webhook. <a href="https://chainmore.io/docs.html#reference">Regular payment API reference</a></p>
 </section>
-<section id="run-a-funds-free-api-simulation"><h2>Run a funds-free API simulation</h2>
+<section id="run-a-funds-free-api-simulation"><h2>API simulation (currently disabled)</h2>
 <p>Run this example only when API simulations are enabled. Start your receiver before running this example, which creates and confirms the order. To use the sample receiver, first follow <a href="#verify-the-signed-callback">Verify the signed callback</a> below.</p>
 <p>Set <code>CHAINMORE_API_KEY</code> in your server environment to the test key you created. The example uses the only eligible endpoint automatically. If you have more than one, it prints their IDs and host origins. Copy the ID for your endpoint from its <strong>Webhooks</strong> card, set <code>CHAINMORE_TEST_WEBHOOK_ENDPOINT_ID</code> and run the example again. Use the ID to distinguish endpoints that share a host. The lookup excludes URL paths and query strings. The example works with Python 3 and uses only the standard library.</p>
 <p>The default order reference is <code>api-simulation-001</code>. Reusing that reference and the same inputs resumes the same order. Set <code>CHAINMORE_TEST_ORDER_ID</code> to a new reference to create a different order. Use the same values when retrying a request with an uncertain outcome. A local integration harness can set <code>CHAINMORE_API_BASE</code> to its supplied loopback address.</p>
