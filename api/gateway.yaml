@@ -983,6 +983,13 @@ components:
       required: [payment]
       properties:
         payment:  { $ref: "#/components/schemas/Payment" }
+        funds_observation_revocation_event_id:
+          type: string
+          description: >-
+            Durable payment.funds_observation_revoked event ID for this live payment,
+            including when webhook delivery failed. Reconcile only the matching
+            provisional credit once by payment ID and deduplicate by this event ID.
+            Ignore a later stale observation. Absence never authorizes credit or withdrawal.
         attempts: { type: array, items: { type: object } }
 
     Payment:
@@ -2877,6 +2884,10 @@ components:
           type: string
           enum: [pending, delivered, failed]
           description: "Mirrors the outbox row state. The internal SELECT-FOR-UPDATE-SKIP-LOCKED 'dispatched' / 'in_flight' transitions are deliberately not surfaced."
+        next_retry_at: { type: string, format: date-time, description: "Future scheduled attempt, possibly held by another delivery for the same endpoint." }
+        waiting_for_endpoint: { type: boolean, description: "Another delivery is probing this endpoint. Any next_retry_at is the earliest possible attempt, considering both endpoint and delivery delays." }
+        retry_unavailable: { type: boolean, description: "Pending delivery whose original endpoint is no longer active at this address." }
+        can_retry_now: { type: boolean, description: "Only true for an eligible waiting original. Rechecked at submission." }
         attempt_count: { type: integer, minimum: 0 }
         http_status:   { type: integer, description: "Last observed HTTP status; zero before any attempt has landed." }
         last_error:    { type: string, description: "Bounded reason code (WHK-I4); never raw response text." }
@@ -3523,9 +3534,16 @@ components:
         id:          { type: string }
         merchant_id: { type: string }
         url:         { type: string, format: uri }
+        early_credit:
+          type: boolean
+          description: When true, explicitly include payment.settled and payment.funds_confirmed in events without a wildcard. For direct Base USDC inclusion also name payment.funds_observed.
         events:
           type: array
           items: { type: string }
+        test_event_types:
+          type: array
+          description: Event types this endpoint can explicitly test. An empty list means no payment event is testable.
+          items: { $ref: "#/components/schemas/TestPaymentWebhookEventType" }
         enabled:     { type: boolean }
         mode:        { type: string, enum: [test, live] }
         secret_last_rotated_at:
@@ -3566,16 +3584,18 @@ components:
           type: string
           format: uri
           description: "Must be an https URL."
+        early_credit:
+          type: boolean
+          description: When true, explicitly include payment.settled and payment.funds_confirmed in events without a wildcard. For direct Base USDC inclusion also name payment.funds_observed.
         events:
           type: array
           description: |
-            Event types to subscribe to: `payment.settled`,
-            `payment.expired`, `payment.late_payment_received`,
-            `payment.delivery_delayed`, `payment.funds_confirmed`. An empty
-            list receives `payment.settled` only. Every event type except
-            `payment.settled` reaches only endpoints that list it by name.
-            `payment.funds_confirmation_revoked` needs no entry: it goes to the
-            endpoint that received the confirmation.
+            Name the events you want to receive, including payment.settled.
+            An empty list receives payment.settled only. Keep other named
+            subscriptions when changing the list. For the earliest direct
+            USDC signal on Base set early_credit to true and explicitly name
+            payment.settled, payment.funds_confirmed and payment.funds_observed.
+            Neither revocation requires a separate subscription.
           items: { type: string }
 
     CreateEndpointResponse:
@@ -3600,6 +3620,9 @@ components:
         url:
           type: string
           format: uri
+        early_credit:
+          type: boolean
+          description: When true, explicitly include payment.settled and payment.funds_confirmed in events without a wildcard. For direct Base USDC inclusion also name payment.funds_observed.
         events:
           type: array
           items: { type: string }
@@ -3618,6 +3641,23 @@ components:
     # ── Webhook delivery bodies (merchant consumes) ──────────────────────────
     # Each schema lists exactly the fields its producer writes; a test
     # (cmd/openapi-drift-check, webhook_schema_test.go) compares them.
+    TestPaymentWebhookEventType:
+      type: string
+      enum:
+        - payment.settled
+        - payment.failed
+        - payment.expired
+        - payment.late_payment_received
+        - payment.delivery_delayed
+        - payment.funds_confirmed
+        - payment.funds_confirmation_revoked
+        - payment.funds_observed
+        - payment.funds_observation_revoked
+      description: >-
+        The observation pair is available only for test-mode endpoints with
+        payment.funds_observed explicitly subscribed. Each example is synthetic
+        (test_event true), independent and never proof of a real payment.
+
     WebhookEvent:
       type: object
       description: |
@@ -3643,7 +3683,7 @@ components:
             the same.
         event_type:
           type: string
-          enum: [payment.settled, payment.failed, payment.expired, payment.late_payment_received, payment.delivery_delayed, payment.funds_confirmed, payment.funds_confirmation_revoked]
+          enum: [payment.settled, payment.failed, payment.expired, payment.late_payment_received, payment.delivery_delayed, payment.funds_confirmed, payment.funds_confirmation_revoked, payment.funds_observed, payment.funds_observation_revoked]
         event_id:
           type: string
           description: "Delivery identity, set on every delivery. A replay has a new one."
@@ -3655,7 +3695,7 @@ components:
           type: string
           description: |
             The state the event reports: `settled`, `failed`, `expired`,
-            `late_payment_received`, `delivery_delayed`, `funds_confirmed` or
+            `late_payment_received`, `delivery_delayed`, `funds_observed`, `funds_observation_revoked`, `funds_confirmed` or
             `funds_confirmation_revoked`.
         failure_code:
           type: string
@@ -3675,7 +3715,7 @@ components:
           type: object
           description: |
             On `payment.late_payment_received` the further on-chain transfer,
-            on `payment.funds_confirmed` the mint, corridor delivery or native transfer it confirms.
+            on `payment.funds_observed` the included direct transfer, on `payment.funds_confirmed` the mint, corridor delivery or native transfer it confirms.
             `amount_atomic` is what it moved to the merchant's
             address, in the token's base units on that chain;
             `amount_decimals` is that token's scale there (6, or 18 for USDT
@@ -6540,23 +6580,24 @@ paths:
 
   /v1/webhook_endpoints/{id}/test:
     post:
-      summary: Send a synthetic settlement test event to the endpoint.
+      summary: Queue a synthetic payment webhook test event to the endpoint.
       description: |
-        IDX-R2b: exercises the real webhook delivery code path without
-        real money movement. The resulting outbox row carries
-        `is_test_event = TRUE` and `payment_id IS NULL`.
+        This exercises the real signed webhook delivery path without starting
+        a payment. The outbox row has `is_test_event = TRUE` and `payment_id IS NULL`.
+        The body matches the selected event's payment webhook schema and has
+        `test_event: true`, with synthetic `pmt_test_*`, `ord_test_*` and `whevt_test_*` identifiers.
 
-        If the endpoint subscribes to `payment.settled` (or has an empty
-        wildcard event list), the stored body is the `payment.settled`
-        body with synthetic `payment_id` / `merchant_order_id` /
-        `event_id` values on the `pmt_test_*` / `ord_test_*` /
-        `whevt_test_*` shapes and `test_event: true`.
+        Use an event type listed in the endpoint's `test_event_types`. An omitted
+        body or event type keeps the `payment.settled` default for endpoints that
+        subscribe to it or have the legacy empty wildcard list. Additional types
+        require a matching named subscription. A `payment.funds_confirmed`
+        subscription also enables its follow-up `payment.funds_confirmation_revoked`.
+        In test mode only, a named `payment.funds_observed` subscription enables
+        synthetic Base USDC observation and `payment.funds_observation_revoked`.
+        Each example has independent synthetic identifiers. Never credit test events.
+        Unsupported or unsubscribed event types return `invalid_request`.
 
-        Endpoints whose event list does not contain `payment.settled` are
-        rejected with `invalid_request`; the test endpoint never sends an
-        event type outside the endpoint subscription.
-
-        This is the one endpoint that accepts both credentials: a
+        This endpoint accepts either credential: a
         merchant API key (for example from a CI job) or a dashboard
         login token. The outbox row's `mode` comes from that credential,
         either the key's mode or the mode selected in the dashboard. A
@@ -6570,6 +6611,15 @@ paths:
         - $ref: "#/components/parameters/WebhookEndpointID"
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/CorrelationID"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                event_type: { $ref: "#/components/schemas/TestPaymentWebhookEventType" }
       responses:
         '202':
           description: Test event enqueued for delivery.
@@ -6582,6 +6632,7 @@ paths:
                   event_id:
                     type: string
                     description: Synthetic event ID on the `whevt_test_*` shape.
+                  event_type: { $ref: "#/components/schemas/TestPaymentWebhookEventType" }
                   outbox_id:
                     type: string
                     format: uuid
@@ -6663,11 +6714,61 @@ paths:
         '401': { $ref: "#/components/responses/Unauthorized" }
         '404': { $ref: "#/components/responses/NotFound" }
 
+  /v1/webhook_endpoints/{id}/deliveries/{did}/retry:
+    post:
+      operationId: retryPendingWebhookDelivery
+      summary: Bring forward the next attempt of a waiting original payment event.
+      description: |
+        Requires integration management rights in the same merchant and mode.
+        Pass the exact next_retry_at from an eligible delivery. A 202 queues
+        the original event, preserving its ID, endpoint and ordering. On 409
+        refresh history. Never fall back to replay after a stale retry.
+      security:
+        - dashboardSession: []
+      parameters:
+        - $ref: "#/components/parameters/WebhookEndpointID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationID"
+        - name: did
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [retry_at]
+              properties:
+                retry_at: { type: string, format: date-time }
+      responses:
+        '202':
+          description: The original delivery is queued for dispatch.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [retry_queued, event_id, outbox_id]
+                properties:
+                  retry_queued: { type: boolean, enum: [true] }
+                  event_id: { type: string }
+                  outbox_id: { type: string, format: uuid }
+        '400': { description: Invalid retry request. }
+        '401': { $ref: "#/components/responses/Unauthorized" }
+        '403': { description: Integration management permission required. }
+        '404': { $ref: "#/components/responses/NotFound" }
+        '409': { $ref: "#/components/responses/Conflict" }
+
   /v1/webhook_endpoints/{id}/deliveries/{did}/replay:
     post:
       summary: Replay a previously-emitted webhook delivery. Fresh event_id, fresh signature.
       description: |
         IDX-R2a: self-service replay of a historical webhook delivery.
+        Pending deliveries and payment.funds_observed cannot be replayed (409).
+        Use /retry only for eligible originals. Reconcile missed observation
+        reversals via funds_observation_revocation_event_id on GET /v1/payments/{id}.
         Writes a new `webhook_outbox` row that targets the same endpoint
         and carries the same semantic event, but is:
 
@@ -6772,6 +6873,7 @@ paths:
             with one of the codes above.
         '401': { $ref: "#/components/responses/Unauthorized" }
         '404': { $ref: "#/components/responses/NotFound" }
+        '409': { $ref: "#/components/responses/Conflict" }
 
 # ---------------------------------------------------------------------------
 # Webhooks (informational; body shape for merchant-side verifiers)
@@ -6845,10 +6947,53 @@ webhooks:
       responses:
         '2XX':
           description: Delivery acknowledged.
+  payment.funds_observed:
+    post:
+      summary: Verified direct Base USDC inclusion before Ethereum batch depth.
+      description: |
+        Available for live direct V3 USDC on Base with the early reader enabled.
+        Explicitly enable early_credit and name payment.funds_observed, payment.funds_confirmed
+        and payment.settled on the same active receiver. Optional and reversible.
+        Verify the signature and timestamp over the raw body and bind merchant, mode,
+        order, asset, amount and payment to your stored deposit. Apply each deposit
+        once atomically, even across retries, replays or multiple payment IDs.
+        A later confirmation or settlement updates that credit. Never increment twice.
+        Keep withdrawals and related winnings locked until payment.settled.
+        Never revive provisional credit after either revocation. An old or out-of-order
+        signal cannot supersede settlement. Lost stakes or winnings may be unrecoverable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookEvent" }
+      responses:
+        '2XX':
+          description: Delivery acknowledged.
+  payment.funds_observation_revoked:
+    post:
+      summary: The original Base inclusion has been contradicted by a finalized replacement.
+      description: |
+        Delivery requires the original active endpoint and unchanged URL. Reconcile
+        missed corrections with GET /v1/payments/{id} using the live merchant key.
+        Match funds_observation_revocation_event_id to this event. Never replay
+        provisional credit on a late observation. Freeze or reverse the provisional
+        credit once. If a confirmation is also revoked, handle both as one correction.
+        Keep the order open for possible subsequent settlement. Never re-debit settled funds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WebhookEvent" }
+      responses:
+        '2XX':
+          description: Delivery acknowledged.
   payment.funds_confirmed:
     post:
       summary: Sent when a payment's full transfer to the merchant has reached the stated depth, before finality.
       description: |
+        For direct V3 USDC on Base with early_credit enabled, this is the
+        optional depth signal. It can follow payment.funds_observed or arrive
+        alone. Never credit twice or revive a revoked credit before settlement.
         For CCTP Forward (USDC) to Arbitrum or Base, USDT0 from Ethereum to
         Arbitrum, or a USDT or USDC payment made on Arbitrum itself, the
         payment's full amount is observed at the merchant's
@@ -6859,8 +7004,8 @@ webhooks:
         promised.
         Use it for something you can take back, such as a balance a customer
         may spend inside your service. A withdrawal or another irreversible
-        step waits for `payment.settled`, which stays at the destination's
-        final mint and is the only event that completes an order. Consumed
+        step waits for `payment.settled`, which follows the destination's
+        final transfer or mint and is the only event that completes an order. Consumed
         services or game winnings may not be recoverable; that risk stays
         with the merchant.
         Keep one state per `payment_id`, delivery order is not guaranteed:
@@ -6885,6 +7030,9 @@ webhooks:
         Finality has reached the block of a `payment.funds_confirmed`.
         The proof depends on the rail:
 
+        - Direct Base USDC: the original block has been replaced and the
+          finalized execution checks show the payment unused. A successful
+          transfer moved to another block is not grounds for reversal.
         - CCTP Forward: the destination's `usedNonces` shows this message
           unused on the final chain.
         - USDT0: against one finalized destination checkpoint, the previously
@@ -6896,7 +7044,8 @@ webhooks:
         `consumed`, `not_verified` and `nilified` are not such proof either,
         so on USDT0 a confirmation can stand while the final chain does not
         hold the transfer yet.
-        Take back what you released on it and ignore a later confirmation of
+        Reverse only outstanding provisional credit. If an observation was
+        already revoked, do not debit twice. Ignore a later confirmation of
         this payment. `payment.settled` still follows if a final mint or
         delivery appears, and it wins. At most one per payment. Sent to the
         endpoint that received the confirmation, without a subscription of its
