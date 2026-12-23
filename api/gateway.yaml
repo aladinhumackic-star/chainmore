@@ -3536,7 +3536,7 @@ components:
         url:         { type: string, format: uri }
         early_credit:
           type: boolean
-          description: When true, explicitly include payment.settled and payment.funds_confirmed in events without a wildcard. For direct Base USDC inclusion also name payment.funds_observed.
+          description: When true, explicitly include payment.settled and payment.funds_confirmed in events without a wildcard. For direct Base USDC inclusion also name payment.funds_observed. For Circle mints on Base, also include payment.funds_observed.cctp_base in events. This live-only selector extends payment.funds_observed to Circle. It is never an event type.
         events:
           type: array
           items: { type: string }
@@ -3586,7 +3586,7 @@ components:
           description: "Must be an https URL."
         early_credit:
           type: boolean
-          description: When true, explicitly include payment.settled and payment.funds_confirmed in events without a wildcard. For direct Base USDC inclusion also name payment.funds_observed.
+          description: When true, explicitly include payment.settled and payment.funds_confirmed in events without a wildcard. For direct Base USDC inclusion also name payment.funds_observed. For Circle mints on Base, also include payment.funds_observed.cctp_base in events. This live-only selector extends payment.funds_observed to Circle. It is never an event type.
         events:
           type: array
           description: |
@@ -3622,7 +3622,7 @@ components:
           format: uri
         early_credit:
           type: boolean
-          description: When true, explicitly include payment.settled and payment.funds_confirmed in events without a wildcard. For direct Base USDC inclusion also name payment.funds_observed.
+          description: When true, explicitly include payment.settled and payment.funds_confirmed in events without a wildcard. For direct Base USDC inclusion also name payment.funds_observed. For Circle mints on Base, also include payment.funds_observed.cctp_base in events. This live-only selector extends payment.funds_observed to Circle. It is never an event type.
         events:
           type: array
           items: { type: string }
@@ -3715,7 +3715,7 @@ components:
           type: object
           description: |
             On `payment.late_payment_received` the further on-chain transfer,
-            on `payment.funds_observed` the included direct transfer, on `payment.funds_confirmed` the mint, corridor delivery or native transfer it confirms.
+            on `payment.funds_observed` the direct transfer or Circle mint on Base, on `payment.funds_confirmed` the mint, corridor delivery or native transfer it confirms.
             `amount_atomic` is what it moved to the merchant's
             address, in the token's base units on that chain;
             `amount_decimals` is that token's scale there (6, or 18 for USDT
@@ -6949,11 +6949,19 @@ webhooks:
           description: Delivery acknowledged.
   payment.funds_observed:
     post:
-      summary: Verified direct Base USDC inclusion before Ethereum batch depth.
+      summary: Provisional inclusion of a direct USDC transfer or a Circle mint on Base.
       description: |
-        Available for live direct V3 USDC on Base with the early reader enabled.
+        Available for live direct V3 USDC on Base and, when enabled, Circle USDC arriving on Base.
+        A Circle observation requires a verified attestation and a full mint to the merchant.
+        For Fast, the source burn must still be canonical but may precede the safe tag.
+        The destination transaction hash and log_index identify the MessageReceived log on Base.
+        Compare the invoice with amount. The transfer amount may be net of fees.
         Explicitly enable early_credit and name payment.funds_observed, payment.funds_confirmed
         and payment.settled on the same active receiver. Optional and reversible.
+        For Circle also include payment.funds_observed.cctp_base in events on this live endpoint.
+        This selector never appears as the event type. Existing direct subscriptions remain unchanged.
+        Send early_credit=true with the full list when opting in. Changing the URL alone preserves this choice.
+        Removing the selector stops new Circle observations. Handle revocations for earlier credits.
         Verify the signature and timestamp over the raw body and bind merchant, mode,
         order, asset, amount and payment to your stored deposit. Apply each deposit
         once atomically, even across retries, replays or multiple payment IDs.
