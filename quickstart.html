@@ -39,31 +39,88 @@
 <body>
 <header><div class="bar"><a class="brand" href="/"><img src="/assets/chainmore-mark.svg" alt="">ChainMore</a><nav aria-label="Documentation"><a href="/docs">Integration guide</a><a href="/errors">Error codes</a><a href="/docs#reference">API reference</a><a href="https://app.chainmore.io" class="nav-cta">Dashboard ↗</a></nav></div></header>
 <main>
-<div class="intro"><span class="eyebrow">ChainMore / Developers</span><h1>Start a payment integration</h1><p class="lede">Start by verifying a signed test webhook without moving funds. API simulations are currently disabled. Paying a stablecoin checkout link can spend real tokens and network fees even with a test key.</p></div>
+<div class="intro"><span class="eyebrow">ChainMore / Developers</span><h1>Start a payment integration</h1><p class="lede">Simulate a $10 deposit and verify the signed result. This simulation never moves money. A regular checkout link can spend real tokens and network fees, even in Test mode.</p></div>
 <div class="layout">
-<aside class="contents" aria-label="Quickstart contents"><strong>Quickstart</strong><a href="#find-your-account-details">Find your account details</a><a href="#choose-the-amount-unit">Choose the amount unit</a><a href="#run-a-funds-free-api-simulation">API simulation (currently disabled)</a><a href="#verify-the-signed-callback">Verify the signed callback</a><a href="#credit-a-deposit-once">Credit a deposit once</a><a href="#recover-a-missing-settlement-notification">Recover a missing settlement notification</a><a href="/docs">Integration guide</a></aside>
+<aside class="contents" aria-label="Quickstart contents"><strong>Quickstart</strong><a href="#find-your-account-details">Find your account details</a><a href="#choose-the-amount-unit">Choose the amount unit</a><a href="#verify-the-signed-callback">Verify the signed callback</a><a href="#run-a-funds-free-api-simulation">Run the simulation</a><a href="#credit-a-deposit-once">Credit a deposit once</a><a href="#recover-a-missing-settlement-notification">Recover a missing settlement notification</a><a href="/docs">Integration guide</a></aside>
 <div class="guide">
-<p class="note">To test delivery without spending funds, use <strong>Send test event</strong> on your test webhook. The <a href="#verify-the-signed-callback">receiver below</a> verifies the signature and returns 204 for this event. It does not create a payment or a simulation receipt. Never pay a checkout link to test this step.</p>
+<p class="note"><strong>Use a dedicated Test endpoint.</strong> Keep simulated results out of player balances, payouts and order fulfilment. Never use the receiver below for live payments.</p>
 <section id="find-your-account-details"><h2>Find your account details</h2>
 <p>After accepting your invitation and signing in, switch the dashboard to <strong>Test</strong>.</p>
-<ol><li>Copy your <strong>Merchant ID</strong> from <strong>Settings → Account preferences</strong>. Keep it as your account reference. The simulation endpoints identify your account from the API key. The regular direct payment API for <code>POST /v1/payments</code> requires your merchant ID in the body and checks it against your key.</li><li>In <strong>API keys</strong>, create a test key. Store the <code>cm_test_…</code> secret on your server when it is displayed. The key must stay out of browser-side code and client logs.</li><li>In <strong>Webhooks</strong>, register or choose an active <strong>Test</strong> endpoint. Your server needs an HTTPS receiver and the signing secret shown by the dashboard. The receiver below can run behind your HTTPS proxy. Select <code>payment.settled</code> or leave the endpoint’s event filter empty. This makes the endpoint eligible for a settlement-style test. The delivered event uses <code>payment.simulated</code> so live settlement handlers can distinguish it.</li></ol>
+<ol><li>Create a Test key under <strong>API keys</strong>. Save it on your server as <code>CHAINMORE_API_KEY</code>.</li><li>Under <strong>Webhooks</strong>, register the public HTTPS address of your Test receiver. Subscribe to <code>payment.settled</code> and save the signing secret as <code>CHAINMORE_WEBHOOK_SECRET</code>.</li></ol>
 </section>
 <section id="choose-the-amount-unit"><h2>Choose the amount unit</h2>
 <div class="tablewrap"><table><thead><tr><th>Operation</th><th>Currency</th><th>Example amount</th></tr></thead><tbody><tr><td>API payment simulation</td><td>USD</td><td><code>1000</code> means USD 10.00 in cents</td></tr><tr><td>Regular checkout link, <code>POST /v1/checkout/links</code></td><td>USD</td><td><code>1000</code> means USD 10.00 in cents</td></tr><tr><td>Direct native USDC payment, <code>POST /v1/payments</code> with <code>payment_method: usdc</code></td><td>USDC</td><td><code>10000000</code> means 10 USDC in base units, with six decimals</td></tr></tbody></table></div>
-<p>For example, the amounts and account fields in a direct USDC payment request are:</p>
-<pre aria-label="JSON example"><code>{
-  "merchant_id": "replace-with-your-merchant-id",
-  "merchant_order_id": "direct-usdc-example-42",
-  "payment_method": "usdc",
-  "currency": "USDC",
-  "amount_minor": 10000000
-}</code></pre>
-<p>This JSON illustrates the unit. The direct payment path uses your authorized receiving target and the active provider profile for the key’s mode. For a funds-free delivery check, send a test webhook. <a href="https://chainmore.io/docs.html#reference">Regular payment API reference</a></p>
 </section>
-<section id="run-a-funds-free-api-simulation"><h2>API simulation (currently disabled)</h2>
-<p>Run this example only when API simulations are enabled. Start your receiver before running this example, which creates and confirms the order. To use the sample receiver, first follow <a href="#verify-the-signed-callback">Verify the signed callback</a> below.</p>
-<p>Set <code>CHAINMORE_API_KEY</code> in your server environment to the test key you created. The example uses the only eligible endpoint automatically. If you have more than one, it prints their IDs and host origins. Copy the ID for your endpoint from its <strong>Webhooks</strong> card, set <code>CHAINMORE_TEST_WEBHOOK_ENDPOINT_ID</code> and run the example again. Use the ID to distinguish endpoints that share a host. The lookup excludes URL paths and query strings. The example works with Python 3 and uses only the standard library.</p>
-<p>The default order reference is <code>api-simulation-001</code>. Reusing that reference and the same inputs resumes the same order. Set <code>CHAINMORE_TEST_ORDER_ID</code> to a new reference to create a different order. Use the same values when retrying a request with an uncertain outcome. A local integration harness can set <code>CHAINMORE_API_BASE</code> to its supplied loopback address.</p>
+<section id="verify-the-signed-callback"><h2>Verify the signed callback</h2>
+<p>Use the raw request body before JSON parsing. The <code>X-ChainMore-Timestamp</code> header is an RFC 3339 timestamp. ChainMore signs the timestamp, a dot and the exact body bytes with HMAC-SHA256 using the endpoint’s full signing secret. Compare the hexadecimal value in <code>X-ChainMore-Signature</code> in constant time and reject a timestamp outside your five-minute window. Verify before acting on the body.</p>
+<p>Run this script on your receiver host with Python 3.9 or later. Forward your Test endpoint through an HTTPS proxy to <code>http://127.0.0.1:8080/chainmore</code>. Preserve the raw body, Content-Length and the ChainMore signature, timestamp and event ID headers. Leave the script running.</p>
+<pre aria-label="Signed callback receiver example"><code>python3 - &lt;&lt;'PYCODE'
+from datetime import datetime, timezone
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+
+secret = os.environ.get("CHAINMORE_WEBHOOK_SECRET")
+if not secret:
+    raise SystemExit("Set CHAINMORE_WEBHOOK_SECRET to your test endpoint signing secret.")
+
+def read_simulation_event(raw_body, timestamp, signature, signing_secret):
+    sent_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+    if sent_at.tzinfo is None or abs((datetime.now(timezone.utc) - sent_at).total_seconds()) &gt; 300:
+        raise ValueError("Stale callback timestamp")
+    signed = timestamp.encode("ascii") + b"." + raw_body
+    expected = hmac.new(signing_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise ValueError("Invalid callback signature")
+    event = json.loads(raw_body)
+    if event.get("event_type") != "payment.simulated":
+        return None  # Verified, but no simulation result: acknowledge only.
+    if (event.get("simulation") is not True
+            or event.get("test_event") is not True
+            or event.get("mode") != "test"):
+        raise ValueError("Expected a simulated payment result")
+    return event
+
+class Receiver(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != "/chainmore":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers["Content-Length"])
+            if not 0 &lt; length &lt;= 65536:
+                raise ValueError("Invalid body length")
+            self.connection.settimeout(5)
+            event = read_simulation_event(
+                self.rfile.read(length),
+                self.headers["X-ChainMore-Timestamp"],
+                self.headers["X-ChainMore-Signature"],
+                secret,
+            )
+            if event is None:
+                self.send_response(204)
+                self.end_headers()
+                return
+            result = {field: event[field] for field in ("event_id", "merchant_order_id", "receipt_id")}
+            if self.headers["X-ChainMore-Event-ID"] != result["event_id"]:
+                raise ValueError("Mismatched event ID")
+        except (ValueError, TypeError, AttributeError, KeyError, OSError):
+            self.send_error(400)
+            return
+        print(json.dumps(result), flush=True)
+        self.send_response(204)
+        self.end_headers()
+
+HTTPServer(("127.0.0.1", 8080), Receiver).serve_forever()
+PYCODE</code></pre>
+<p>Treat the receipt as simulated even when the amount and merchant order reference match your test scenario. When integrating real payments, reconcile the verified confirmation with your merchant order and keep the accounting action idempotent on your order and the actual payment ID. A delivery attempt is not a new payment.</p>
+</section>
+<section id="run-a-funds-free-api-simulation"><h2>Run the simulation</h2>
+<p>With the receiver running, run this script in another terminal. It creates a simulation, confirms it and reads the receipt. No wallet is needed.</p>
+<p>If you have several eligible Test endpoints, set <code>CHAINMORE_TEST_WEBHOOK_ENDPOINT_ID</code> to the ID on your endpoint’s card. To retry, keep the same order reference. For a new simulation, change <code>CHAINMORE_TEST_ORDER_ID</code>.</p>
+
 <pre aria-label="Funds-free simulation example"><code>python3 - &lt;&lt;'PYCODE'
 import json
 import os
@@ -146,81 +203,15 @@ print("Merchant order reference:", reference)
 print("Simulated receipt:", receipt["receipt_id"])
 print("Expected event:", result["event_id"])
 PYCODE</code></pre>
-<p>Delivery runs in the background. Match the signed <code>payment.simulated</code> event’s <code>merchant_order_id</code>, <code>receipt_id</code> and <code>event_id</code> to the example output. In <strong>Webhooks → Deliveries</strong>, stay in <strong>Test</strong> mode and look for the printed event ID to check whether delivery is pending or your server returned a success status. A pending attempt is still in the queue. The dashboard’s <strong>Send test event</strong> action only tests the connection.</p>
-<p>The event carries <code>simulation: true</code>, <code>test_event: true</code> and <code>mode: &quot;test&quot;</code>. Keep these events in your test data and exclude them from player balances, order fulfilment and production accounting. Repeating confirmation returns the same receipt and leaves the original event intact. If confirmation returns <code>409 invalid_state</code> because the selected test endpoint was disabled, re-enable that endpoint and confirm the same order again. The refused confirmation leaves the order open and emits no event.</p>
-</section>
-<section id="verify-the-signed-callback"><h2>Verify the signed callback</h2>
-<p>Use the raw request body before JSON parsing. The <code>X-ChainMore-Timestamp</code> header is an RFC 3339 timestamp. ChainMore signs the timestamp, a dot and the exact body bytes with HMAC-SHA256 using the endpoint’s full signing secret. Compare the hexadecimal value in <code>X-ChainMore-Signature</code> in constant time and reject a timestamp outside your five-minute window. Verify before acting on the body.</p>
-<p>Set <code>CHAINMORE_WEBHOOK_SECRET</code> to the signing secret from the <strong>Test</strong> endpoint. In another terminal on your receiver host, run the example below. Point your HTTPS proxy for the test webhook at <code>http://127.0.0.1:8080/chainmore</code> and register the corresponding public HTTPS URL in <strong>Webhooks</strong>. The proxy must forward the raw POST body with a valid <code>Content-Length</code> and preserve <code>X-ChainMore-Timestamp</code>, <code>X-ChainMore-Signature</code> and <code>X-ChainMore-Event-ID</code>. Run the receiver before confirming the order. The receiver prints one JSON record per accepted simulation result with the event ID, the order reference and the simulated receipt ID, then responds with HTTP 204. It answers other verified events, such as <strong>Send test event</strong>, with HTTP 204 and records nothing.</p>
-<pre aria-label="Signed callback receiver example"><code>python3 - &lt;&lt;'PYCODE'
-from datetime import datetime, timezone
-import hashlib
-import hmac
-from http.server import BaseHTTPRequestHandler, HTTPServer
-import json
-import os
-
-secret = os.environ.get("CHAINMORE_WEBHOOK_SECRET")
-if not secret:
-    raise SystemExit("Set CHAINMORE_WEBHOOK_SECRET to your test endpoint signing secret.")
-
-def read_simulation_event(raw_body, timestamp, signature, signing_secret):
-    sent_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-    if sent_at.tzinfo is None or abs((datetime.now(timezone.utc) - sent_at).total_seconds()) &gt; 300:
-        raise ValueError("Stale callback timestamp")
-    signed = timestamp.encode("ascii") + b"." + raw_body
-    expected = hmac.new(signing_secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, signature):
-        raise ValueError("Invalid callback signature")
-    event = json.loads(raw_body)
-    if event.get("event_type") != "payment.simulated":
-        return None  # Verified, but no simulation result: acknowledge only.
-    if (event.get("simulation") is not True
-            or event.get("test_event") is not True
-            or event.get("mode") != "test"):
-        raise ValueError("Expected a simulated payment result")
-    return event
-
-class Receiver(BaseHTTPRequestHandler):
-    def do_POST(self):
-        if self.path != "/chainmore":
-            self.send_error(404)
-            return
-        try:
-            length = int(self.headers["Content-Length"])
-            if not 0 &lt; length &lt;= 65536:
-                raise ValueError("Invalid body length")
-            self.connection.settimeout(5)
-            event = read_simulation_event(
-                self.rfile.read(length),
-                self.headers["X-ChainMore-Timestamp"],
-                self.headers["X-ChainMore-Signature"],
-                secret,
-            )
-            if event is None:
-                self.send_response(204)
-                self.end_headers()
-                return
-            result = {field: event[field] for field in ("event_id", "merchant_order_id", "receipt_id")}
-            if self.headers["X-ChainMore-Event-ID"] != result["event_id"]:
-                raise ValueError("Mismatched event ID")
-        except (ValueError, TypeError, AttributeError, KeyError, OSError):
-            self.send_error(400)
-            return
-        print(json.dumps(result), flush=True)
-        self.send_response(204)
-        self.end_headers()
-
-HTTPServer(("127.0.0.1", 8080), Receiver).serve_forever()
-PYCODE</code></pre>
-<p>Treat the receipt as simulated even when the amount and merchant order reference match your test scenario. When integrating real payments, reconcile the verified confirmation with your merchant order and keep the accounting action idempotent on your order and the actual payment ID. A delivery attempt is not a new payment.</p>
+<p>Match the printed order reference, receipt ID and event ID to the receiver output. If the callback is missing, find the event ID in <strong>Test → Webhooks → Deliveries</strong>.</p>
+<p>Only <code>payment.simulated</code> with <code>test_event: true</code>, <code>simulation: true</code> and <code>mode: &quot;test&quot;</code> counts as a simulation result. It never credits a player. <a href="/api/gateway.yaml">Full API contract</a></p>
 </section>
 <section id="credit-a-deposit-once"><h2>Credit a deposit once</h2>
 <p>Try a USDC or USDT deposit locally with Python 3.9+ and SQLite. The example verifies a signed webhook and updates a player balance.</p>
-<p><strong>Play early on supported routes.</strong> Choose “Earliest notification (recommended)” on the live webhook and set <code>EARLY_CREDIT=1</code>. The first verified <code>payment.funds_observed</code> or <code>payment.funds_confirmed</code> credits play once. Lock withdrawals of the stake and winnings until <code>payment.settled</code>. You bear the risk of spent funds.</p>
-<p><strong>Wait for settlement.</strong> Choose “Only at settlement” and keep <code>EARLY_CREDIT=0</code> (default). Only <code>payment.settled</code> enables play and withdrawal. This also works without any earlier notification.</p>
+<p>Start with <strong>Only at settlement</strong> and <code>EARLY_CREDIT=0</code> on your deposit receiver. Credit the order once on a verified <code>payment.settled</code> event.</p>
+<p>For early play, follow the <a href="/docs.html#base-early-credit">network and reversal rules</a>. Withdrawals always require settlement.</p>
 <p>Arrange early play with ChainMore. Live merchant validation is pending. Implement the withdrawal lock in your betting and payout systems before enabling it.</p>
-<p>See <a href="/docs.html#base-early-credit">network coverage and reversal rules</a>.</p>
+
 <p><a href="data:application/zip;base64,UEsDBBQAAAAIAACgml1Vq+eisgwAAM4cAAAJAAAAUkVBRE1FLm1klVnbciO3EX3nV6DWDyLX1FjatWPHsR50ocsq764USZutrVRKAmdAEtHMYAzMkKKf/CHJz/lLcrobGA734iRyeSXOAA109+nTF36hzr0pbKu0KkzjAv5ydW5Go3PXbJU3ubFr4zP8retCtSa098OHrcNzZaqm3arC4k3r/DZTb4NR19t25Wr1Mvvzl2pj25W6/esr2xo8ePH1lyytdso8tV6rRuePemlCpm66WrUrwwcFtfCuwkfdDmSPRg8PD2E1alj8S3V4pg4r1dW2pT3qcL1/SVo9Gt1B5FJXRs11qaGe6oIJqrJlaV3droJyCzKAK0vtM3W3sgE301VTGtV4m2Pt3EGD0Op5aXJn66BwqYYWn+7stlDH6u3txbnSRRHU8fTo6Ij+V02pt7SRbwkl38EahdcbfoajSOHQzYOBF9balvx84TybjReWmXpjoA1JFvtsXNIF+93S4KGHbb74Qp2vnIP5NytTk3tycS9tonvAIqPnz6/xlzLal1t4G2c3jfOtKZR3HayXPX+epPz+279mWGbJtLVr7cLmuoXN1BgGdlVl6sIUk99/+zfJoTNKGF1tzBzbH9nJpNXD7PTm1fv785vZxeXdyfEDmRgaWg+p0ApScfZDo7eQ12aLri7CvYM9/NoUDwqG+OBd7mpsruilqBdYN0Zupl65/HFgOnYum7jVj4bvtLF1betlgENaW+6k465tCamZeu86NYeBeKO34ZGEhAaLFF8hIyu+0zAs+Un2sYg9013VMDCAsntPlqIbPBrTfGCWowc1LsxCd2U7yRRv/ehiytQEjqiuqLKDCOMWCju1cf4x8Ds4FOvE2RYAGjoRSpwZ3N8MLjhVxhKWPu0O3obYWrvHP/TMB+tywikcIYiLiCRn4bQ1YGoXihjIe4AnCC4y9aM35lcjDjCVtkCaZ5Uh1ppN9AY7FTF1uaxJkVK3WCXnBLusYY1oy52KdB0IKY0OFJJDryYxnoItEHb0ggQOHDwanXqv66WJp7AnmN/OV7jka2wHBCkKKuPzlYbstS5tIWEDB+G4AuDDWcQvfCHScedIVRKAba22rvNAYdtiOWsOW5M/wza0pgInifMYE7TE0u0umCljJENKXnaFEVrC+WfQeRpJCgLxxx09npHLTVdN09Pd6yN6f+rntvVdlalz63OwE/uKY0tkRhftqISsrq5duV1iBck6e3MmFlKbT4SNetvAQkZUTtydFAzwVc5GIEOZxEeuYZPqJYRmavZkA68hJs295ZdBAg3bLI7LXWMySQbRd94QPcUdc0PqRAqDkxrwfEsU+jlmmv4BL5HKH4cv4+SBD7+XMDiBWQ0I57JNvgox2fVOYVnJA2pt9eculMnG+/WxnB99hQxbhwXwTLqws0hGywxctp8LdYjL87a5n2ODEHZIGxAV8AqYhKOXMtrFhzcmEvLmlw7PJb9FneKJ5P0hVfRUNaCZgUt75Yd75BZdTTG2JMC94yAUnX/UAVRGB887X6fkFIAuJP/atESQqkLk4oCyBNCUJlgyfvSCc0XbhZhEsZPNtpcAI1tRYhbCTJyx01sDuagRCNdDUILa9sAPaxHsUJL8b4hZwLpwyWh0gyjQvo0cxXZIQRKENSTRFqZyUvGELaod09qci6Tefa91m694n/PMshRSeP+gK4cUmVUWrBizds9qCVZsRhgwVLosaTPfZmFMkHqESjowGl5uKfYGpRXCsaaQQyQev/g2O8J/x99/d/Td0Vc5EUXFVEqlpIbLNoBQQKHFxRG4QhMw1ZiVzVdgn0H8SEGWoXz81Qj7FA7PCbGVXbJDXEmKBrkIUGnChBdquavYJxiYvE3gp3oHSwIlMBKBLBLNRWUOe0KSVSyP+2K2BBjTbrFtNJLGYt7YV7VdpVFrHH377cg8EZGqi9n11e3l3f3F2Qm5MQu/lFREn/90evnm9dXN7P711cXshG87eDa7wYc3d/eXFydh5ZokbLfi3ezsp6urn+9vZ6g+7k5Y50OScsju2C9MdrW2+uGHg+v3ByMuzHuathVLv0klt1cn/Yfxs8G1n03VM7oP/abD6PcHRz+bjBjyPkOs16CMMfwCl86/Hyn8FPPMPJkcuW387PLN7ezmTl2+ubuKpe3YFhP1t9NXb2e34wMk3dwcTCDwjzZGrKCcXUxj8E1F2JRRv5PHvj6YHmDVMX6J+OnxEf/QMdfvh03JoEuSHuSyZkKAWtRHeUgHzGwkJupN+h5nimV1sXshiFzYp7bzVPpbqnJnTw0RKjUC6J5qtwFdLJlPENCnDK/GO7QHATwQqTA2P3BBVxYUs+N4/alKegjhEB/BLkwhn2q49nCw128lMFDxZQpZ0Hn0WfOMeJFw2sOFP07pNTHBKO1kqLzElW1lRnNXwB4rowvKOydR7ngyohRyT/bjYmz8YiIA4etHieN4xPhg1bbN91999TmWOZiqvXMmcjgS0sk3DD9vmnIrB9APesKaIIOHmWSKiNp49x67BwPwH+wB+YPrf3M02YlHOTyE6+3s1ez8DgQCKh4/n6gfb65eK/a2fzbJFgbcDX+NJ38/+sdOBv3MwVOP/RPSKAsl6qExLCBRIYp84rDUsk43w16VT5boSCeD1seT/yJM55T2pknmfWHKVu9Jlkef0izKR2xxEFF/K7aVUlE3TRkz8mhEadVoZDLOFhLYiKWWakiuHDlk0GoiSQDaMY8TJwcqAxmrLNVtErXHClTnuWm4OpAcPMirsWXbFVdcPZN7TSpfvNsESfox81GZvStqYpXN53GWfmBgnnz94vhPsZJ74BueHNDSAyTivtDi9cdSYHM7Q5+/+/qbl2lgkEszuqc+CvfOxOkKLoK86Sq6J5cDmbrd75Sk0Nk1k33ih2nBPeVGb9GK2EhYkUPV5QWNRjbeUevC5oX6Q7uz6fc6NbV0PMyIDV4knl/K0f/D11M+bMoWnIz2uPuFkPeLj8h7KnadssEnfxGkjQ659OgruL4hkKIgTPsiJLD5URMVJXFUQyVRKpLoTeUK8PWVR9en/TYymFofk61Kp6mgoFKiQlckSwlbXOkuwfdFPBCaS9aIBXV/H04hmnwVsPfG/JOCg1p+EgE9GYIiWCDRRTykhPJotgqeDbaQ58xZ6hadHFxDDxC/HdzzgQW4i+BwiZ9R3uil8XL/Ph9I6IQ0VmBX87HCtULY7b7GdKOi8xI7bZxVHKozAhmf2NUWzN5P3gAGhAPPEyIWdmCXElaml3v4xC7cg1wx38ZWG4mUEu9ngj4kA/IcaTdQS2NKqAC2IiES7JoiG91k/YhTbUGOkjbcc8hPVQXesMnItDan7E3XOZbBYep/wWCpsE+1LWiwajQTm6U2f+2A6KRsb1PGfRyycC9DZTkUL7pcNPiomkfBXe/mgRxMgu/Z2xvo54vYNCBYB6GqXluuM2Ko77d/ac1pqn6SD4gk+yJH+K82puh3wOU/x/YdaXKjUgFBuRoqt8AlTLQiVPx0d3d9S9SFv188PUlTIUW2refuictvMttrV1uYM01hkjaDudKArSmXyFM4a9Aj2SUXb9G6O0hNRf/pEHR9FpC8hihqvRWe49jq8G/dUg6j+StFTQMBPLaghqejx9yX81iIfEJCA6BGrFTZwBcz/TSIIh+RSAGri392oZX5yoXj9geYBwXpNIMD1HBjhCT7jvMmK0XOovIGnd1Kh/iGTcXEfje0QgpC6aSXDhFSC0XFXAk30gZquXmU5i3o91fceOMtTxMQGPLdAI6ldISHvpPhTlSKg03q0ehJmMPodeJCvlk/WDtNbZVCfUGz+uRscS3OME84gy6/oZ61jbAjqZT6QYQoRVsQypapSMAB6Oa2tHE2QRrFTpEiR0ocInKyslyR27sKclLhTZbgWSSV15L5kvFiD01ikGsphQi3IG8QbYZPD81YGN1apm+kIhVhuW1wLxKJOwNtc4CI8NZ/D4Es0gU1LMDEaGuXhhvSP8CE8BUnjAVPY4Okmn4eS2FBk+YBM6n5AKdkNV8MKUAGtIPhRxzExjkA5yVp2/tDMnXJ8+FavgGRucu094igQ6a4RFt8/8DFxRMTOLnr2tvedime0sgyZnjBKZFpGHwZFqOWLsdDOkqkNBbum6k4IE4Qg63pe605Vwj99wxEOHF2a/ya+7c4ed8NkanrW3qzpLBG57a2ATeH9WXCnRKYjW0d8DoVU8eng/mxfKsxHDDRBMQsUDuoldsQFKRaAVGjRSi2h4MZOBVmOyRkwsD7g/vFIh6BipDnIgCZo/E+UZ1MbDif4qJINOwQ4mfWnTBDiTWEfh+5siUOxLrGoWKBKSqh6TT4Jl9j61Z0R2lA5Sul2JpDqHQyNRv9B1BLAwQUAAAACAAAoJpdYg7PDJkNAADjKAAACwAAAHJlY2VpdmVyLnB5pVrpc9pIFv/uv6LH80FSRdZC4hyTHcaFQY6pYPACzrEul0qIxmgtJKZbxGam5n/f9/rQDfbUKJWypO5+/a7+vUMcHx+PY0rWlAUrP05tksATjRebJIxTsk4WlPjxQrzl4dPJggbh2o/Ivb+mZO5HfhxQsqGMbCJ/R5lzfHx8FK43CUvJyuerKJxnj2s/0Pf/40ms7xOu7xjVd/z3KEzpG/2Yhmt6tGTJmgRJnNKnFMgSNRZECQ/jezm88FOKk/WgfrYFiT9ACDlvlaYbh1P2AxhXU899Ti9ns+sJ/X1LeXoJQkeU2WS2YtRfwA44OBVLJI1UD2gKcubR0bR36V51SYegLnoTtztzyax7PnTJ4IKMxjPifhtMZ1PCg2RDiXlESLggg9HM/eROyPVkcNWdfCef3e8E6PQ+m+Gi07bszEBk5n6bCTKjm+HQlhYqvbP+fWhXaSe9rVhY3DMnjBP9eUQz1vQQ6bsX3ZvhjLRsIPIYpqsF8x9fMFXKk+42NFmamrzVMcDR6D1lBumO+vm2v3XKtHGw9AImtKzDwi7oBrwjFdIyujworr9bU63em9HgPzduPgrLld5KmiYT98KduKOeq/UK9gjjhNUVIWUXg7+1LCTIU3DOCj2tLgM8IzZwFrjaHzQ+oFhFWc07d2dfXXcEr1FdYrtnVBTG8+RJKIj+yORvVtE8WezI+XB8XnhHfRbtauzZQt98G6X7BAT58OwYh5mL6OJeOesz3BVNIUSyc4M3zVGegYz6QRomcfVcaT/0FjRK/bqEJV/cNwmoS1cygRlbboT2QGQ4Ogoin3MyoQENAVU+wmQCfC2J54VxmHqeyWm0RM9MV3YBoPHE24TTgNFUGaBz4UecWpIEXuGSxEmagwa4pAAKfBnGxDRSwDjDJkYEWxsWjuOQJJqTwYv5Iafkix9tqctYwkzjKuQIuXmUAFRehvdb5qN8hpUtR/4dyb64zWWQj8hRp1G+MokHulNLpLt1FKMOjQOYbFpKDdkqtI2ODEKLDrAY0yA1LYv4nCzmNvwvy7mYO/SJBlvQTMDCTWpKHLf2TDKNwWjqTmZkPCGDT6PxxEXzjxWqf+kOb9yp2bbP7DML9GyWxbPKVMFaRcJTd+j2ZrlGhJ4uJuMrSdywnCVNgxVEM9MiP3VqxMtyNdvwK0vAghAf/TkEPrIEB0hXIc9sapQ5/JmMowWcRHVsOHmkjOIRT1kYpHRB0kREUHIz7fcc8pnSDdDzUzIPxTl3StSCJOJgxD9Z8njbvhObwy06ZlEN15PuJ4ijqThgYbxMTLW7ZVh/VfVngALC2NAOjjvU1VCk3h3O4KRK0NFhotvvk954eHM1IoLcftj9cPr2jVEzogHnmaYvZ+L4GSYEuX0Iipo2jq2jDDa0i6O/F3xgMcfzIhMqpzhHnEzrqIEvrXowDA3vYw/OH++MR8bByXwXByvwqmTLOxfAaWE2HNUtQ+PmzDKJegriAEZtsoLsiTJeYB1C5HoD3KuRW+PbSQ/tcgV8ncwgoxMTjLsCWgAadbK0z8FELeQJyLH2QWic7TAK0B4A3/9F/HvVan1stYzCgVTQiaSc9A/0O0RHf85NM6MbJ4+mziidbRpYJzjdctIk9SMPwCmJFxyx5jfyBjZ4Bk9zSXIuIFlGweGPE9NHswCDQggFfOBwQRgCfr8ic8Mx4I/UpMy8Hb7yX799VxPNj3emoBwk643PIHqF98CAia9W9Ek9WZlFnHuamg+gLKOCW+rC8/sgw0rRQFNwHR8MT1HPjQMn14z+CMFhgPBzSsqpFZTE70FJWEw4UeKDxkH6mrQhBAFQGtQpJswH3AfAEgEPnoRkhoZPL1wYAlBLwerZaKjmFfgCtGSAej7bkR9tmblwsOiOgDfKmsohI4rFB1gIcNRX8QxSEZbwHIS5UxQm5xcIGIUYWuAZnp7lF1fnvFKoAjpI+9YQjKIS7g7oEOajE7IsZ0ACcIt/ftpzVF0kfDLoG3fPMSdmEpiZM/jPYnkWpkVwFpmhKeS0MZu1Rdpg6XB9JsI1GY8AgEcXw0FvJudapD9GBL4cjD6JrLzxkqoRBzDPVV4U6UViLQK8zMa/XkKaKv2mc4bZA1K2imH/tnWH2obNXhLse5CfReD2ImlDqnVsft06Rb/tJWt00TlF6Ad3fACkwyQcQzgZJQS8dBGK4JauKMGSGMBGVMpOju0blgSUcw85rQSjf2rMc/fTYEQGV1dufwBFQyUEYxLRKQVYpeCqxevKltVKJ6tLIK3rQ2g+/45EwbWHg6vBjLSPi0aoWhZPA8xusIjUsUjSS4O5x9AovA+xqu0gib3yT7tf3Osx+DKBZCEVBVRpbsp2TduLSkxhhL/ZRDsTFS12r6BnzkmZMH0K6AYK6Zs4xMjjivgj3MsmY0CyZZQ8qkedawywrGdhuhPvG7LSn0k/5IHPFlACsDT0Iy0Ud8j5lu8Qq/mDbD+BuzECya+sMWAqRaK8gSak7z5k4CKbVb5JeCL8VRocvQTAbMeJMrZMQCnozqnRKyp/Mh4Oz7u9zwSQpFn9JW0bGNzoo7HXmBNwzu7U3UOrOPPmuo8lsuR/6s60u57VoUKOCONatVM+Y1uan1PpCTIDy/xBxMjMBz42BiAsHj0JJLb0agtChPB/8VSKrjxcbyNZGTZOroQEyagB0R4QaJEr7wEKCRmoJFkZrLCZZJRCvpiXlbmqq+NAHp0CjmEmol8tt5CjeclctAEbRkRRy9Y4tA/x9ywRwnpg/eRh/5blSdX0Z58WilbgwYqufQ8OHxdlNwaEdln12GKSA6iW2w8fqwFY7VP1VOxWEH+dbEU6XU+UEgZBXqRLdj4q5xuHEjBBt5g8FMbkcpWfvYxNwUYZ8XVIVSq3VVtOdMJsoQ9btspsUVzZss4T4UAXYDogLPWBWpZjb1U+wcXLGNZcZd3C2CZJBKdO8SQrPltVnx1JurifqduUPxXMot7J9BULeTgUSp3Kbig95Nj63EFqWXNprHHEkls1XSQYcf5ekgq2jEHxsZNeJdhtJCUq1+wYilrVxj8zyWKRpCyac3ovND5oA1RHOgC0+nS//BDplSIbqKyL6BJM0OxVqil4UmpEC+9R/WHpPOECfWcvbKjLVF7Q7F2KU9Rhi/zaEWzh33hvftGkIgmbHVJDwjKVn0kX0jZZjEF6xDfoY3BcHihZb7m05BzK2jXNG/SiaoFCV3xbKUdO2dsuWKYq1SH944WbwDGAOhaotGwhfDkfqUUOvQwWqHWqJ17Ybh4lAcKtWE7i0no1G7bLa6NIa7AUTF4eOSqurMyZ5XpZ1zXrbMIb5BWOgvwEsN/WNa+WZsRveZB//wi5TJM0qOWf6MgDpRtOtrE0smCZ+GnKwvlW9NqcKs8NCXW7CTIlfUhK8NuDdAFI1k1lZDvTvnV86Gg0norn9YDCf/WBl6yVqZgzOJFeKCxUyZb9mC9FCMlzG/Wu3t0zKwFLzyy0FATy6vcKMBHKBTQfhF+8kIBae5uvEzgsnvYtQpqmDBnop2379HX7XVswpF6D72PHUqTSEprxNAhUbm7pFHkporSKUI3IUnV+echGYL8DsaJ5LxEdPPWtmcvY8G7v2rrSo+TeA/boU1nrZQ3nk+7Ir4VT36DdBqsrb3nysNmGeRCmNYdoMAoaiiLIDoOVabSeblsnv/gny7s/353+BXrN+dI07w6S28uSUp6fJusw+PuM3bZPfrlD3u7+bNnv35dZK9O+q3bt8NoXi/CS+VcZ3DU6YCpURF6AdzzSl9hQZmQOBSDBZDkQeTMXFQ/xlykcXtwPq7hkCfBKH9UnSdmp4DUwQ3gVaF7IzzNg+ptw2yhPTrdlV7zqhYEPqJzUAp5aL7OApiSgwFAWyjLJKhG0obbUUI7VpSDTOdOEsjIzy4lL+4gvreUGupAC3At18rLOnPrSW2zEZd/OZJdElg4VhVvP1swq6KFYOnPp6JtXZ3YxkesUH16dvSiXM3NedFZfL7v1YUDVqNSoloyI99lHYfXzE7P5VylW/q14kXjX4+ms2mfDjfQnHpFN/EsEgjX4cHOWLGZzGi880VgxT1unuRi1rhL6FuCp7OBlLd8e/jgnTk+GNL5Pa/iV57KwHPLY1+9et09P9564GkPtN2V6gfx6rObh73Ic9VEpu5H8sWUISQ3+NseMLdWb1d+acsBR/a28bWqTz3Sn7mYQYtRtV2VKe5pfE/A+UY83Nb326rpVY0Q30QSZF1F52yooKB9klG8AMKmJ+qpMwHGlCSg8jo7QoYQqTa1JJYD6qVSn6ddQpmm0X793WvCvDaf1Q+tDC7SsPbWwPDMP9jjVbebHjwl7AFrFVvEKzCY6VmXxG1ucYfZFkTnF9nMDokvfidMw3laasc9qHq8NQ8c3+vrLuVC+Q3orGjxkDUX5yccBdSyjLV91UIpKoxZrJh5BKm62nLdyTCrXTH0GgbwjNQLJpU/XSSxJOIASLDVLWhV/POzXozHQjCH+hCT219TzBNB43hpzSU+d/IQ727XPH8xW0nr/vkDL1D9FMWEKjX+ELIlvjb4LADOYef1z484mxZHeZXcwuhpPXO/KncDDaObhN55GrNyzbtx391P96p5fjsefvanbm7iz/YRBW7DaNNzuZPjdg7n9AbYZUPQ25rf/B1BLAwQUAAAACAAAoJpdqmSA08INAAAzQgAAEAAAAHRlc3RfcmVjZWl2ZXIucHndXOtz2zYS/+6/AuP7ANKGWUmOnUY3nE7iqG2miZ2xlfauOQ8HIiGLNR8qQPrRu/vfbwHwTeppOWmPztgSSSwWu7/dBXaB+OE85gmaUTEL/AlBs5C68DtJ5pYb+CxKCPpNxBFBsSBIpJM5j10m5OdH+JWwcD71AwafZpxRz49uCEojP0mYSPamPA6RG0duyjlQsqZpknImkK/7HKsmH+M4GD0wN01iXrRI2EMC7ORvukEsgLR+7NGEJX7I8of5d+ABfv8RR0y/x5nL/DvG8/d+pJEXME7QZfaAZBwA5R/H449XjMPNvb2fRv9ENsJB7NLgSI7jKI6CR7znsSkS/k3EPOPWjzwbC5YkAfMwQcyHr+wu6cNnkdBwbp8DGwQdHLgzGt0wYQ73EFx/Qx9o4s5AWAzd9dFFmkziBzSJvUcUTxFFn67eor7V66HAj27RnPoe8iN598xCH2IPhqyEF/iun1iKYgiser6bGMKdsZA6MALhx5HdB6buQOZO8jhnNp7Tx1BqAB9K1vNnwDVwThSh4opdpS7PoYmNB73B6VF/cDQ4HfdOhsevhsen1quT/sve8a8w1IyqpCN7gNHXSYWMy/HrF8QsnkOb4l7MPcbVE/VJSy5htmKwToeGcRolthpn6Ecxt/s9dRGkoeU+2lhKCYhQAWrJvpmmouNPkSQqRWngaRp5woknQmpb6i67A6Cb+jyEWyYCoCCccBqJKTCGojiRbTNVDgvews/lS9eaO3jHj+Sgvn1xcgyAfHCkYdm494APMcUHpy8ICuIbB9hhD3avMc76VR0JyWTgeMz1QxoI+7S4RZM49F0bv3p1ctLrYT3m0Ern0jCMHIDqLqf3trRmy0vDuTBCIticciDAhW1gAj9DEJoFAgWwGbqNxrP6jWJeWJsVxfdGbnBWmrim5Yt4GvOQJnlL/8aW7sSK2L0BVlXQzYyk+H44wYBMYI7kfsgSMzo4OTWtGXvwfOA/p8kZuJAIqXf/jf9xdCYF/iHm7GgMvCiyeKj+gGarj6/Acql0P/DYv2k8HElzOHr3Fg/BHv67t+cGIHw0BnrvmXfDuJG7NEveO6OCZQatfAJLPs0NwYKpWWIjAZnlzhEaSQ9E+eNbH5wSSPsxG42SEjS0qOedBYxG6dyAluB51efGS3OazGz5OKIhO8TfeBNcf4HbuWszigYkMzws2ccE1FBSvfeTWe5bdQtugR1EwKNhghkI5E2INxnWUOpNLKbcNTP2351fjS7H6N35+ALNA/oIHfueiX5+/f7T6MrAFBwVw+a+uRYBj82Bk8TgbEoyz0I0UaKMvqSbOYzM52TdkMwnyO5K3UR0DuNPmupZZ+T1YWfAqzK/v381ej86G6uh0wlEQUnWA2yqL0b21JVWahyY6PvLiw8oUIAy25bf/bofyQjxy4+jyxGwINIAPMKcRTJm4ewVLSPgxrSmDKIL2KNREQEIVQ+fHFB+I8jBwe19RRIafuBqeDL6PaVBLo0sehoHWcirNDbJoPeigqIZYDwDoJVNDxzFxBAihBAlK4ByZxJPtlEGaSlkAxxCn8+AQqB6VEHiAP7IjkA4bRwCKCAudIx9gbTVhEJ2oAJ1O9QOuiNphaVlkUVe7Zg6WDOmlnIEb48cGRq5jDHGsVnXUBcknmCBLaRWVbjMEqtmkplSJixcs5kVMjNyAeUKNjdmr8sVFMY9reqvzpjRJ2YFTdKVO2Iu8cDZHcxTE5jyOV7MhANzFWcCU9fbhWDLjdBsYpBRHjzaY56yRtiRDqQ9S9qh+X76+Pb1eJRr6GpU6tHOPxydKplX1Ke9/n5rGE1TqnOuRSWlditnf9ilkcsCbDbIlPb63IhVk14CC5Y/WKRhkXmgKi66MLECrFihQI7xxbZo1fGmHYeUT7Jz0TWQikG2PrvHZIsON7HeXP21znuk19RkN3oJDkDseMm7eoXQhAu9AVx0NytWg3jqRzRY9RJnckgbmtGW8NoIVxUmv4IKV6BaY3l7SIs0NHIWYS0VJHShL+72w1kIWOCNJwxCInO0AGW8XhDu/y9c7Vqwb80sixk5SLOmTTJQxlsXK6xOE58GjuwLxuz4wuFxAP05E+rerhnfnrrMwRifXY6k2MaX7374YXQJAPkNGjt6iY3ejL6/AEllor04ryD9HJ2PfrFKGS6B95vRD+/OUYbTy9fvrkbG6zcXl2OC/egOWntoQgPpcrH5dzQ6fwtcrYx9Xzmsbeh3YrChrZzOqmlVZ3e9bXpaERJVCnBJQKyDe0I9J418mQN58uStewFBwS67lgnUO/pX6n0rs0VfDSErRCl53+HUYnuINPy8dnedylEOcRP/l0eT4m+HB0zuY0dm42W0kpkdH3BCI88p0+rOfcxvGRdNnmSObMYojEvYuT+o67Qj/W0YuD94afXgp4+BHZJlzZWaVc6UN1Ut7+X447bGR+0VXRqwiwqBpfs1EspvYF2ZUVB/HBk/ZWreoyyMIxUizQ5iFvgXXhW2vCaUg3h4paM3+o4xaKz9VdYu8gynsWJtob1SB7GkkM407GFSCJZW4Zs7YJlc1kVkSjROE/tEW4bb7qDCqnVP/cQom3S+64Jwf09lChR/vLgaQ6T9RqWZQxAVJhUtdzfPEleuBbIGDudxJADcUoBJKuqi5Y8LxNGu1IBI5fDmcKt7hC30Bz6MQL5vhVSmSyOP6LTBwDRN8nnQeyHTStfdg1htSzD1h5++uW57ORHMmQloOPEocoadKYsqm/06eTXlCTqklmNjliZefB8Zba4yHP8W+1HTZzyLH9HrDeU6BAPn4TlZSmltV6buqbgSSSesCcJMTBbbnKKgpGPgwqZyVgszoQSTakYrTmbgfZ8+5Lz9V4lYxdDWngDc81jOaaN5mrS8t8yt+YSGqvTEohTCuCznfK4WwUgzU1dL1K1MAaKOgtpiiuPdUNwBkfET2apQG326LIjJz+Z1Vw6zgK9IuOGbJMudgnK6l0R+mMr0glwUwWdMlLI1SmRAI9kLfhbgSAgzQDsr0FTMQtaQV3agMHQk65uLjc6jYjaJKfdarNRzubf3EmwZxBRPcsoBAtZ3qtVcGmU2q5/pIqEsF/eOen34N+71hurfryDTukiVcVbs7ZL6ggnjZxqkbMR5zM1hZQCq4rDBnGYdwuV0GegdTjDC7RC6DrEl1TYluHq1bd0Y1vbdLgcFOnSawDzDjcPQbzltuYaw9/f31caHzN/Xdz8c7FWrg4/CgsnX3ef+dVd90J+irrWkbUOAHqJYWA57AB5eHpt70GepHF2fKjeJWDyNjM+yM+1KVWIIH7mYSH5JIbVr4t57NtCVXyzP57LAaeTf6UTIv4bjyGKq45jNNUtVppoHS096VC+Sy01V0G92sWlltdKRNLM8BtXmFV8i6qtEkxPPYfWXLon0S1JOm6C2y1U9IT20zgAV1TzvVhZDdpx3W5/X5kxk0wTxWsWKJ8hw8AXmSfUEa8eKm6oVVLmBavWyu1LmAsGIHeRV15PtJtWDP6+RVKSXWYrq5zmMJG/+PQ3ErpSwKUvbFnd074ON9Tr4Eno97tBrvosNDG1KIew58XS60skXW9824AZtgN/N6K4D32KYMOOMSj0/Ab7byWANH9+GosfmyWzn/exQ4l1ll0Licueryhno1X5rlboDmW/9jqqhMpp8WeEuYGU7jyNbtfIeHUxs5JPWU3GB0Twk5IN5jqiwgdD+Mqah8tTiWdzQuqFqZyHuaXF0MZRXx5T1YufT1Lg0dMoKM/g4Vb//00SUZ63z63L7Gjup/rozuc5tOpuCcbeLI7xqvxduZI0X79/aLFTVthxtHC7rWzQWW5LWgE5Rac8Iy/KY72YrTJeSdxOWm1DbwoNtNytewO8WwN1oBq0rDhFLZM1Y6kdvCtAJ7fU1lB970YdJgph6MDOsbbcs/eHn3rVZPSizlhyAQ0yKXlSKOf9GijM2Lwb901ambgFBkYaYtPc8v1JXrW7SKlis18EfjMcLWW6c1Glvu9gUZs+TuFl99CArZTUSNsfthI2nTro4PAb6HasGFkH4YmwuD9qtPpFVprlVVCFIO4Fm40YUQMsiVK3uoRClQaAKIIY6vZXXq4x+86OsORkKfeWT8uu4VfGQfQj2u6atBi/HTrLRaJZIcR+IqcfqRvYwe1XeWlLuMiqv6S50c6CobunmRv5VvVG6Kd24yXuBNg3LdCJPQOlzbnZFbrb6TVRlSdgw2I6dFQWppQejFHi7Gxc4rqTjPX0Qqp2MJ6Xf6t4TULCz6dbA5vXkE1HrElx1NkWrQjvINU9Lke/Id+Y+MaotFzO3+CBm4TQ1oQomFlOrO8vCrbdRVT9GOVHHKJcKsLzKw5aDphfOzkuS1snKxRzrovyEel1F+WIA/eOXWVk0iysXY3Cieam0HQuaNefmVYYdZbZqa9xhsxQt/ywKPwcH0GSJWrdJXzevzLHa8tByY83QLUW9Q7QmR3Abh5V50yJPWbxhrhCcPLJmV4SeiWm58flTVLBW+klzqKjVTvzmH5eSa5yRGtSK23oxkKnyQB2xW86cOhL+Hzs7Kl1WUJY2ylRTtFMjq4l0eaer4PF5OLguEtZSfopLGLc8OJ13zgARaPmB5zWvZkea8hJobj5ZWimBjsnT2cWn83H3DtOl9S6YHze3lS3p/j0T4iksqKDYyYCs+juOrLw7DiDLcULpzhw8LP4/B0veMcy9/wFQSwECFAMUAAAACAAAoJpdVavnorIMAADOHAAACQAAAAAAAAAAAAAAgAEAAAAAUkVBRE1FLm1kUEsBAhQDFAAAAAgAAKCaXWIOzwyZDQAA4ygAAAsAAAAAAAAAAAAAAIAB2QwAAHJlY2VpdmVyLnB5UEsBAhQDFAAAAAgAAKCaXapkgNPCDQAAM0IAABAAAAAAAAAAAAAAAIABmxoAAHRlc3RfcmVjZWl2ZXIucHlQSwUGAAAAAAMAAwCuAAAAiygAAAAA" download="chainmore-deposit.zip">Download the example (ZIP, 9 KB)</a> · receiver.py, test_receiver.py and README.md</p>
 <pre aria-label="Run the local deposit tests"><code>unzip chainmore-deposit.zip -d deposit
 cd deposit
@@ -233,8 +224,8 @@ python3 -m unittest -v test_receiver</code></pre>
 </ol>
 </section>
 <section id="recover-a-missing-settlement-notification"><h2>Recover a missing settlement notification</h2>
-<p>If you registered your webhook after a payment settled, query <code>GET /v1/webhook_endpoints/{id}/missed-events</code> with your merchant API key and a <code>since</code> value in RFC 3339 format within the past 90 days. Use a key for the same mode as the endpoint. The signed response lists verified settlements that have no initial delivery. Verify the timestamp and signature over the raw response bytes using the selected endpoint’s signing secret before parsing the response. This response is a page of records with an <code>events</code> array. Use the same <code>since</code> and follow each <code>next_cursor</code> until it is absent, even if an intermediate page has no events.</p>
-<p>Use the dashboard’s recovery action on a single payment to queue its signed <code>payment.settled</code> event. Repeating the action for the same endpoint returns the existing queue entry. If a normal delivery already exists, use <strong>Webhooks → Deliveries</strong> to inspect and resend it. Process each verified settlement once per payment ID, whether you saw it in a list or received it over a webhook.</p>
+<p>Check <strong>Webhooks → Deliveries</strong> first. If no delivery exists, use the <a href="/docs.html#missing-settlements">signed list of missed settlements</a>. Reconcile by payment and order before crediting once.</p>
+
 </section>
 </div></div>
 </main>

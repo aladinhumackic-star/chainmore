@@ -97,25 +97,25 @@ info:
     latter means "the bearer was presented as a JWT but failed
     signature / issuer / audience validation"; `wrong_auth_kind`
     means "you sent the wrong credential kind for this surface".
-    The webhook test endpoint
-    (`POST /v1/webhook_endpoints/{id}/test`) is the single
-    dual-auth route that accepts either kind.
+    Sending a webhook test and listing missed settlements accept either
+    a merchant API key or a dashboard session with appropriate permissions.
 
     **Which credential an endpoint takes:** each operation lists its
     security scheme. `bearerAuth` is the merchant API key for your
     server. `dashboardSession` is the login token of the merchant
-    dashboard; endpoints with this scheme serve the dashboard and
-    refuse an API key. Endpoints with `security: []` or a checkout
+    dashboard; endpoints listing only this scheme require a dashboard
+    session. If both schemes are listed as alternatives, either works. Endpoints with `security: []` or a checkout
     token scheme take no merchant credential. They are public, or they
     check a checkout token or a provider signature as their
     description says.
 
-    **Idempotency:** every POST, PUT, PATCH, and DELETE request MUST
+    **Idempotency:** unless stated otherwise, POST, PUT, PATCH and DELETE requests must
     include an `Idempotency-Key` header. A missing or empty key returns
     `400 idempotency_required`; the gateway checks the header before it
     checks the credential. Generate one key per logical operation (for
     example per click on Submit) and reuse it when you retry that
-    operation. The one exception is the Paysafe provider callback
+    operation. Simulation confirmation requires the Test API key but no Idempotency-Key. To withdraw a link,
+    reuse its creation key. Another exception is the Paysafe provider callback
     (`POST /internal/providers/paysafe/webhooks`), which is signed by
     the provider instead.
   contact:
@@ -154,7 +154,7 @@ components:
       description: |
         Merchant API key, sent from your server as `Authorization: Bearer
         cm_test_<hex>` (test mode) or `Authorization: Bearer
-        cm_live_<hex>` (live mode). Endpoints with this scheme accept
+        cm_live_<hex>` (live mode). Endpoints listing only this scheme accept
         only a merchant API key; a dashboard login token returns
         `401 wrong_auth_kind`. Endpoints marked `security: []` need no
         merchant credential.
@@ -167,7 +167,7 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
-        Login token of the merchant dashboard. Endpoints with this scheme
+        Login token of the merchant dashboard. Endpoints listing only this scheme
         are used by the dashboard and cannot be called with a merchant
         API key. An API key returns `401 wrong_auth_kind`. The gateway
         takes the mode (test or live) from the dashboard's mode selection
@@ -190,7 +190,7 @@ components:
       in: header
       required: true
       description: |
-        Required on every POST, PUT, PATCH and DELETE. Reuse the same key
+        Required on POST, PUT, PATCH and DELETE unless stated otherwise. Reuse the same key
         when you retry the same request; a missing key returns 400
         idempotency_required.
       schema: { type: string, minLength: 1, maxLength: 128 }
@@ -676,6 +676,17 @@ components:
           enum:
             - attempt_binding_mismatch
             - checkout_link_already_bound
+            - simulation_disabled
+            - simulation_expired
+            - simulation_not_found
+            - checkout_link_usdt_target_changed
+            - checkout_link_receiving_network_excluded
+            - checkout_link_canceled
+            - checkout_link_customer_reference_conflict
+            - accounting_read_required
+            - idempotency_conflict
+            - service_unavailable
+            - forbidden
             - checkout_link_expired
             - checkout_link_method_unavailable
             - checkout_link_not_found
@@ -1293,13 +1304,40 @@ components:
           type: boolean
           description: "True when the provider accepted the charge (completed or processing)."
 
+    APICheckoutSimulation:
+      type: object
+      additionalProperties: false
+      required: [order_id, expires_at, state, test_event, simulation, amount_minor, currency, merchant_order_id]
+      properties:
+        order_id: { type: string, format: uuid }
+        checkout_url: { type: string, format: uri, description: Personal simulation URL. Keep the bearer in its URL fragment. }
+        expires_at: { type: string, format: date-time }
+        state: { type: string, enum: [open, completed] }
+        test_event: { type: boolean, enum: [true] }
+        simulation: { type: boolean, enum: [true] }
+        amount_minor: { type: integer, minimum: 1, maximum: 100000000 }
+        currency: { type: string, enum: [USD] }
+        merchant_order_id: { type: string, maxLength: 128 }
+        webhook_endpoint_id: { type: string, format: uuid }
+        event_id: { type: string, description: Stable event identity after the receipt and webhook entry commit together. }
+        receipt:
+          type: object
+          additionalProperties: false
+          required: [receipt_id, completed_at, amount_minor, currency, simulation]
+          properties:
+            receipt_id: { type: string, format: uuid }
+            completed_at: { type: string, format: date-time }
+            amount_minor: { type: integer, minimum: 1, maximum: 100000000 }
+            currency: { type: string, enum: [USD] }
+            simulation: { type: boolean, enum: [true] }
+
     CheckoutLinkCreateRequest:
       type: object
       required: [amount_minor, currency]
       properties:
         amount_minor: { type: integer, format: int64, minimum: 1, description: "Minor units of currency (USD/EUR cents)." }
         currency: { type: string, enum: [USD, EUR], description: "USD offers the stablecoin rails at par; EUR offers card." }
-        merchant_order_id: { type: string, maxLength: 128 }
+        merchant_order_id: { type: string, maxLength: 128, description: 'Optional order or invoice reference. Leading and trailing ASCII spaces are trimmed and consecutive ASCII spaces collapse to one. Otherwise uses only ASCII letters, digits, periods, underscores, colons, hyphens or slashes, e.g. RE 2026/0012.' }
         settlement_profile_id: { type: string, description: "Merchant provider profile (merchant_provider_profiles.id) the card, USDT or USDC payment settles through, always in the environment of the link's mode: sandbox for test, production for live. A named profile must be an active profile of the merchant in that environment; omitted resolves the merchant's default active profile there, or its only active one. Without such a profile (none, two or more without a default, or a named one that is another merchant's, inactive, of the other environment or unknown) the link offers none of these methods and binds no payment. A bound link keeps the payment and profile it bound." }
         metadata: { type: object, additionalProperties: true }
         settlement_destination: { type: string, description: "The merchant's own USDT account on a chain the rails pay on: eip155 CAIP-10 (eip155:1:0x…, eip155:42161:0x…) or a TRON account (tron:0x2b6653dc:T…); a bare 0x address names no network and is accepted only when it is the merchant's declared USDT target on Arbitrum (otherwise 400 invalid_request); omitted: the merchant's highest-priority USDT payout target (ADR-0075). A mixed-case 0x address must carry a valid EIP-55 checksum unless it spells an account the merchant has declared (an active USDT payout target or the usdt0 default): that account is admitted in any spelling and stored lowercase. Any other spelling with a broken checksum is refused with the reason (400 invalid_request)." }
@@ -1319,7 +1357,7 @@ components:
       properties:
         checkout_link_id: { type: string }
         checkout_token: { type: string, description: "cl_ bearer for the customer URL; returned once on create." }
-        state: { type: string, enum: [open, bound] }
+        state: { type: string, enum: [open, bound, expired], description: "GET and a tokenless POST replay report an unbound link as expired at or after expires_at. Bound links retain their payment reference." }
         amount_minor: { type: integer, format: int64 }
         currency: { type: string }
         merchant_order_id: { type: string }
@@ -1329,12 +1367,23 @@ components:
         bound_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
+    InvoiceEUREstimate:
+      type: object
+      required: [state]
+      description: Display only. The optional ECB value is saved once at issue time and has no effect on the USD invoice amount or payment.
+      properties:
+        state: { type: string, enum: [available, unavailable] }
+        reason: { type: string, enum: [rate_unavailable, stale_rate, not_recorded], description: Present when unavailable. Older links may not have a recorded value. }
+        amount_minor: { type: integer, format: int64, minimum: 0, description: Approximate invoice amount in EUR cents when available. }
+        rate_date: { type: string, format: date, description: ECB reference date when available. }
+        issued_at: { type: string, format: date-time, description: Link issue time used to validate the saved reference rate when available. }
     CheckoutLinkView:
       type: object
       required: [token_kind, state, display, available_payment_methods, expires_at, generated_at]
       properties:
         token_kind: { type: string, enum: [checkout_link] }
-        state: { type: string, enum: [open, bound, expired] }
+        mode: { type: string, enum: [test, live], description: "The mode saved on the link. Absent if unknown." }
+        state: { type: string, enum: [open, bound, expired, canceled] }
         display:
           type: object
           properties:
@@ -1343,9 +1392,11 @@ components:
             amount_display: { type: string }
             merchant_display: { type: string }
             merchant_order_id: { type: string }
+            invoice_eur_estimate: { $ref: "#/components/schemas/InvoiceEUREstimate" }
         available_payment_methods: { type: array, items: { type: string, enum: [card, usdt0, usdc] } }
         payment_method: { type: string }
         checkout_token: { type: string, description: "Concrete checkout token once bound; the page continues there." }
+        resume_available: { type: boolean, description: "A bound link whose payment never started and whose checkout ended: selecting payment_method again continues on the same payment with a fresh checkout. No checkout_token is given then." }
         expires_at: { type: string, format: date-time }
         generated_at: { type: string, format: date-time }
     CheckoutLinkSelection:
@@ -2170,15 +2221,15 @@ components:
 
     DashboardNativeFundsConfirmation:
       type: object
-      description: Stored provisional native Arbitrum receipt, independent of webhook configuration. Not final settlement or final proceeds. Detail only; absence means unknown.
+      description: Provisional receipt for supported direct payments on Arbitrum, Ethereum or Base, independent of webhook configuration. Detail only. Absence means unknown. Final settlement and proceeds are reported separately.
       required: [chain_id, tx_hash, block_hash, block_number, log_index, asset, amount_atomic, l1_confirmations, confirmed_at]
       properties:
-        chain_id: { type: integer, enum: [42161] }
+        chain_id: { type: integer, enum: [1, 42161, 8453] }
         tx_hash: { type: string }
         block_hash: { type: string }
         block_number: { type: integer, format: int64 }
         log_index: { type: integer, format: int64 }
-        asset: { type: string, enum: [USDT, USDC] }
+        asset: { type: string, enum: [USDT, USDC], description: "Base observations are limited to USDC." }
         amount_atomic: { type: string, pattern: '^[0-9]+$', description: "Provisional merchant transfer in token base units, six decimals. Not booked proceeds." }
         l1_confirmations: { type: integer, minimum: 12 }
         confirmed_at: { type: string, format: date-time }
@@ -2204,7 +2255,7 @@ components:
     PaymentReceipt:
       type: object
       description: |
-        Mirrors `domain.PaymentReceipt`: one payment's receipt for the API
+        One payment's receipt for the API
         key's merchant and mode, from the same confirmed read as the dashboard
         payment detail. Nothing in it is estimated, re-priced from current
         terms or derived from the requested amount.
@@ -2222,6 +2273,14 @@ components:
           type: array
           description: The on-chain steps this payment executed, newest last; empty while there are none ("not yet", not "nothing arrived").
           items: { $ref: "#/components/schemas/DashboardSettlementLeg" }
+        early_receipt_status: { type: string, enum: [provisional, withdrawn], description: "Early receipt on an open payment only. Never settlement." }
+        native_transfer_observation:
+          $ref: "#/components/schemas/DashboardNativeTransferObservation"
+          description: >-
+            Verified direct USDC or EVM USDT at the merchant destination while
+            finality is pending. Contains no amount or early funds release.
+            Omitted if absent, uncertain, retracted or finalized. Its absence
+            does not establish that no transfer arrived.
         native_funds_confirmation:
           $ref: "#/components/schemas/DashboardNativeFundsConfirmation"
         cctp_forward_funds_confirmation:
@@ -2230,37 +2289,190 @@ components:
           $ref: "#/components/schemas/DashboardUSDT0FundsConfirmation"
         core_receipt:
           $ref: "#/components/schemas/PaymentCoreReceipt"
+        cross_network_receipt:
+          $ref: "#/components/schemas/PaymentCrossNetworkReceipt"
         usdt0_final_delivery:
           $ref: "#/components/schemas/PaymentUSDT0Delivery"
+        billed_fee:
+          $ref: "#/components/schemas/PaymentBilledFee"
+        attention:
+          $ref: "#/components/schemas/PaymentAttention"
+        webhooks:
+          $ref: "#/components/schemas/PaymentWebhookState"
+        additional_transfers:
+          type: array
+          maxItems: 32
+          description: >-
+            Individual final additional native transfers retained for review,
+            each listed once by chain, transaction and log index even when a
+            webhook was replayed. These are separate from the original order
+            settlement. If omitted, no qualifying evidence was returned; this
+            does not establish that no further transfer arrived.
+          items: { $ref: "#/components/schemas/PaymentAdditionalTransfer" }
+        destination_transfer_observation:
+          $ref: "#/components/schemas/PaymentDestinationTransferObservation"
+
+    PaymentDestinationTransferObservation:
+      type: object
+      description: |
+        A verified CCTP Forward mint seen at the bound merchant destination in
+        a canonical block before finality. This is separate from the funds
+        confirmation and final credit in cross_network_receipt. The observation
+        is omitted when evidence is unavailable, expired, withdrawn or final.
+        An omitted observation leaves open whether funds arrived.
+      required: [rail, destination_chain_id, observed_at, expires_at]
+      properties:
+        rail: { type: string, enum: [cctp_forward] }
+        destination_chain_id: { type: string, pattern: '^eip155:[1-9][0-9]*$', example: 'eip155:42161' }
+        observed_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+
+    PaymentCrossNetworkReceipt:
+      type: object
+      description: |
+        Scoped destination-only evidence for CCTP Forward and USDT0. A
+        provisional proof does not authorize booking a final credit. A revoked
+        proof describes the previously observed transfer that was withdrawn,
+        including after payment expiry or failure. A verified final credit
+        supersedes that history. No source burn, send,
+        or provider progress is used as evidence of arrival. Omission means
+        that this read has no qualifying cross-network destination proof.
+      required: [rail, status, destination_chain_id, destination_tx_hash]
+      properties:
+        rail: { type: string, enum: [cctp_forward, usdt0] }
+        status: { type: string, enum: [provisional, revoked, settled] }
+        destination_chain_id: { type: string, example: "eip155:42161" }
+        destination_tx_hash: { type: string }
+        confirmed_at: { type: string, format: date-time, description: "Timestamp of the provisional proof, for provisional or revoked status." }
+        revoked_at: { type: string, format: date-time, description: "Timestamp of the withdrawal, for revoked status." }
+
+    PaymentAdditionalTransfer:
+      type: object
+      description: A separately retained final merchant credit for review.
+      required: [chain_id, tx_hash, log_index, amount_atomic, amount_decimals, asset]
+      properties:
+        chain_id: { type: integer, format: int64, minimum: 1 }
+        tx_hash: { type: string }
+        log_index: { type: integer, format: int64, minimum: 0 }
+        amount_atomic: { type: string, pattern: '^(0|[1-9][0-9]*)$', description: "Received by the merchant, in token base units." }
+        amount_decimals: { type: integer, minimum: 6, maximum: 18 }
+        asset: { type: string, enum: [USDT, USDC] }
+
+    PaymentAttention:
+      type: object
+      description: |
+        The payment requires attention. Present only while the
+        payer's source payment is recorded, the hold is recorded and no
+        credit to the merchant is recorded for the held send; a later credit
+        ends it. Never derived from the payment status, an approval or
+        missing data. delayed: the credit waits on the provider (CCTP
+        forward: no attestation or no mint within the deadline). in_review:
+        the delivery failed, is blocked or does not match and is held for
+        clarification (CCTP forward finality mismatch; USDT0 delivery failed
+        or blocked, destination endpoint and LayerZero Scan agreeing). The
+        payment is not ended. A native same-network payment has no stored
+        hold and shows none.
+      required: [state, reason, rail, since, customer_must_not_pay_again]
+      properties:
+        state: { type: string, enum: [delayed, in_review] }
+        reason: { type: string, enum: [awaiting_attestation, awaiting_mint, finality_mismatch, delivery_failed, delivery_blocked] }
+        rail: { type: string, enum: [cctp_forward, usdt0] }
+        since: { type: string, format: date-time, description: "When ChainMore recorded the hold." }
+        customer_must_not_pay_again: { type: boolean, description: "True when the payer's source payment is recorded: the money has left the payer, and a new payment for the same order would be a second payment." }
+        source_payment:
+          $ref: "#/components/schemas/PaymentSourcePayment"
+
+    PaymentSourcePayment:
+      type: object
+      description: The payer's recorded source transaction.
+      required: [chain_id, tx_hash, recorded_at]
+      properties:
+        chain_id: { type: string, description: "CAIP-2 chain id, e.g. eip155:8453." }
+        tx_hash: { type: string }
+        recorded_at: { type: string, format: date-time, description: "When ChainMore recorded the verified source transaction." }
+
+    PaymentWebhookState:
+      type: object
+      description: |
+        Webhook delivery history is separate from the transfer of funds. Test events carry no payment and are not listed.
+      required: [deliveries, undelivered]
+      properties:
+        deliveries:
+          type: array
+          maxItems: 20
+          description: Newest first, at most 20.
+          items: { $ref: "#/components/schemas/DashboardWebhookDeliveryView" }
+        undelivered: { type: integer, minimum: 0, description: "All of the payment's deliveries still pending or failed, also beyond the ones listed." }
+        oldest_undelivered_at: { type: string, format: date-time, description: "When the oldest of those was emitted." }
 
     PaymentCoreReceipt:
       type: object
       description: |
-        The merchant receipt of a completed USDC payment from its retained
-        evidence, the same evidence the dashboard period totals sum. Amounts
-        are set only when status is confirmed: exactly one matching receipt
-        (native pay execution, or forward source with attestation and full
-        delivery). Otherwise status is unavailable with a reason and no amount
-        is stated; that is no claim that nothing arrived. Amounts are integers
-        as decimal strings in USDC base units (six decimals);
+        Final credit evidence is available for native USDC, a full USDC
+        mint with its bound source and attestation, native USDT on Ethereum,
+        Arbitrum or BNB Smart Chain, or a solid direct TRC-20 USDT transfer on
+        TRON. Amounts are present only for a uniquely matched final receipt.
+        Unavailable leaves open whether funds arrived. Amounts are integer
+        strings in the concrete token's base unit: 18 decimals for USDT on
+        BNB Smart Chain, six on the other supported routes. On EVM routes,
         gross_amount_atomic = merchant_amount_atomic + chainmore_fee_atomic + circle_fee_atomic.
+        For tron_direct the merchant received the full transfer and any
+        separately billed fee is stated only in billed_fee.
       required: [status]
       properties:
         status:                 { type: string, enum: [confirmed, unavailable] }
         reason:                 { type: string, enum: [payment_not_settled, asset_not_valued, receipt_evidence_incomplete, payment_not_found] }
-        rail:                   { type: string, enum: [native, cctp_forward] }
-        source_chain_id:        { type: string, pattern: '^eip155:[1-9][0-9]*$', description: "Network the payer paid on." }
-        asset:                  { type: string, enum: [USDC] }
-        decimals:               { type: integer, enum: [6] }
+        rail:                   { type: string, enum: [native, cctp_forward, tron_direct] }
+        source_chain_id:        { type: string, pattern: '^(eip155:[1-9][0-9]*|tron:0x2b6653dc)$', description: "Network the payer paid on." }
+        asset:                  { type: string, enum: [USDC, USDT] }
+        decimals:               { type: integer, enum: [6, 18] }
         gross_amount_atomic:    { type: string, pattern: '^[0-9]+$', description: "Debited from the payer." }
         merchant_amount_atomic: { type: string, pattern: '^[0-9]+$', description: "Received by the merchant." }
-        chainmore_fee_atomic:   { type: string, pattern: '^[0-9]+$' }
-        merchant_fee_atomic:    { type: string, pattern: '^[0-9]+$', description: "The part of chainmore_fee_atomic the merchant bore, deducted from the invoice (requested amount less merchant_amount_atomic). The customer paid the rest on top. Absent when the customer paid the whole fee." }
+        chainmore_fee_atomic:   { type: string, pattern: '^[0-9]+$', description: "Fee evidenced in the same transfer. Omitted on tron_direct." }
+        merchant_fee_atomic:    { type: string, pattern: '^[0-9]+$', description: "The evidenced merchant-borne part of a USDC payment's chainmore_fee_atomic. Omitted when absent or the customer paid the whole fee." }
         circle_fee_atomic:      { type: string, pattern: '^[0-9]+$', description: "CCTP fee on the forward rail; 0 on native." }
-        credit_chain_id:        { type: string, pattern: '^eip155:[1-9][0-9]*$', description: "Network of the transaction that credited the merchant." }
-        credit_tx_hash:         { type: string, description: "Stored transaction of the same matched evidence that credited merchant_amount_atomic: the native pay transfer, or the final forward mint on the destination network (not the source burn in settlement_legs, and independent of an early funds confirmation)." }
+        credit_chain_id:        { type: string, pattern: '^(eip155:[1-9][0-9]*|tron:0x2b6653dc)$', description: "Network of the transaction that credited the merchant." }
+        credit_tx_hash:         { type: string, description: "Stored transaction that credited merchant_amount_atomic: the direct native transfer or the final forward mint on the destination network, independent of an early funds confirmation." }
         credit_block_number:    { type: integer, format: int64, minimum: 1 }
         credit_log_index:       { type: integer, format: int64, minimum: 0 }
+
+    PaymentBilledFee:
+      type: object
+      description: |
+        Present only for a payment whose ChainMore fee is not taken on chain
+        but billed to the merchant afterwards (USDT on TRON under a billed
+        agreement). The payer sent payer_amount_atomic straight to the
+        merchant, who received all of it; ChainMore claims
+        chainmore_fee_atomic = payer_part_atomic + merchant_part_atomic in a
+        fee statement. Read from the payment's one claim, written when the
+        payment was confirmed. The invoice, the fee and its parts are in
+        fee_currency (the invoice's own: USD for a USD-priced checkout link,
+        USDT for a USDT-priced payment); what the payer sent and the merchant
+        received is in transfer_asset. Integers as decimal strings with
+        `decimals` places; no rate between the two is assumed.
+      required: [rail, chain_id, fee_currency, transfer_asset, decimals, invoice_amount_atomic, payer_amount_atomic, merchant_received_atomic, chainmore_fee_atomic, payer_part_atomic, merchant_part_atomic, tx_hash]
+      properties:
+        rail: { type: string, enum: [tron_direct_billed] }
+        chain_id: { type: string, example: "eip155:728126428" }
+        fee_currency: { type: string, enum: [USD, USDT] }
+        transfer_asset: { type: string, enum: [USDT] }
+        decimals: { type: integer, example: 6 }
+        invoice_amount_atomic: { type: string, pattern: '^[0-9]+$' }
+        payer_amount_atomic: { type: string, pattern: '^[0-9]+$' }
+        merchant_received_atomic: { type: string, pattern: '^[0-9]+$' }
+        chainmore_fee_atomic: { type: string, pattern: '^[0-9]+$' }
+        payer_part_atomic: { type: string, pattern: '^[0-9]+$' }
+        merchant_part_atomic: { type: string, pattern: '^[0-9]+$' }
+        tx_hash: { type: string }
+        statement_seq: { type: integer, description: The merchant's statement number the claim is billed in; absent until billed. }
+        statement_state: { type: string, enum: [open, paid] }
+    DashboardNativeTransferObservation:
+      type: object
+      description: Verified direct native transfer observed at the merchant destination while finality is pending. Its absence does not prove non-payment.
+      required: [chain_id, observed_at]
+      properties:
+        chain_id: { type: integer, format: int64 }
+        observed_at: { type: string, format: date-time }
 
     PaymentUSDT0Delivery:
       type: object
@@ -3468,12 +3680,13 @@ components:
         Projection of an `api_keys` row. Never carries the secret -
         that is present only in the one-shot response of create /
         rotate and never re-derivable thereafter.
-      required: [id, merchant_id, name, mode, key_prefix, status, created_at]
+      required: [id, merchant_id, name, mode, key_prefix, status, created_at, accounting_read]
       properties:
         id:           { type: string }
         merchant_id:  { type: string }
         name:         { type: string }
         mode:         { type: string, enum: [test, live] }
+        accounting_read: { type: boolean, description: "Whether this key carries accounting:read. Rotation preserves this setting." }
         key_prefix:   { type: string, description: "First 9 characters of the plaintext key; safe to display." }
         status:       { type: string, enum: [active, revoked] }
         rotated_from: { type: string }
@@ -3488,6 +3701,10 @@ components:
         `mode` field in the body is ignored.
       properties:
         name: { type: string, description: "Human-readable label." }
+        accounting_read:
+          type: boolean
+          default: false
+          description: Grant access to accounting exports in addition to normal API access.
 
     CreateKeyResponse:
       type: object
@@ -4027,6 +4244,11 @@ paths:
         token stops resolving, and every wallet, route and transaction binding is
         cleared. A settled session is the completed payment's record and is
         refused with 409.
+        If the first response was lost, read the session by payment ID. Only
+        for a confirmed unused, unshared session, cancel it once, verify
+        cancelled, then reopen with the same payment ID. Serialize recovery
+        and ignore late responses. Never create a second payment for this.
+        For a payment bound to a checkout link, resume through that link.
       operationId: initCheckoutSession
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -4044,6 +4266,7 @@ paths:
               schema: { $ref: "#/components/schemas/InitSessionResponse" }
         '400': { $ref: "#/components/responses/BadRequest" }
         '401': { $ref: "#/components/responses/Unauthorized" }
+        '404': { $ref: "#/components/responses/NotFound" }
         '409': { $ref: "#/components/responses/Conflict" }
 
   /v1/checkout/sessions/by-payment/{payment_id}:
@@ -4122,7 +4345,7 @@ paths:
         - $ref: "#/components/parameters/CorrelationID"
       responses:
         '204':
-          description: Session cancelled (terminal).
+          description: The payment is unchanged. An already terminal session also returns 204. Read its state before proceeding.
         '400': { $ref: "#/components/responses/BadRequest" }
         '401': { $ref: "#/components/responses/Unauthorized" }
         '404': { $ref: "#/components/responses/NotFound" }
@@ -4338,6 +4561,231 @@ paths:
         '401': { $ref: "#/components/responses/Unauthorized" }
         '404': { $ref: "#/components/responses/NotFound" }
 
+  /v1/accounting/export.csv:
+    get:
+      operationId: exportAccountingPeriodCSV
+      summary: Download confirmed merchant credits for a recorded period.
+      description: >-
+        Requires accounting:read on the API key. The key determines both merchant and mode.
+        The CSV matches the dashboard export for the same recorded period, including
+        receipt_conflict. Each bound must appear once. No other parameters are accepted.
+        The start is inclusive and cannot be in the future. The end is exclusive.
+        The maximum interval is 745 hours to accommodate a daylight saving change.
+        Use whole seconds with Z or an explicit offset. Encode + as %2B.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: recorded_from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: recorded_to
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: UTF-8 CSV with a header, even when there are no credits.
+          content:
+            text/csv:
+              schema: { type: string }
+        "400":
+          description: Invalid period or more than 5000 recorded credits. Request a shorter period.
+        "401":
+          description: A valid merchant API key is required.
+        "403":
+          description: Create a new key with accounting_read enabled. Rotation preserves existing permissions.
+        "429":
+          description: Request rate exceeded.
+
+  /v1/checkout_simulations:
+    post:
+      summary: Create an isolated money-free order using a Test API key.
+      description: |
+        The key supplies the merchant and test mode. Select an existing enabled
+        Test webhook endpoint using the webhook endpoint discovery. Supply one
+        idempotency key and one merchant order reference per order. A repeated
+        request with exactly the same details returns the same link. The share
+        link is usable for 24 hours and contains a simulation-only bearer in
+        its fragment. No wallet or actual payment is requested.
+        If simulations are unavailable, HTTP 400 simulation_disabled requires
+        no change to the webhook endpoint. Existing receipts are retained.
+      operationId: createAPICheckoutSimulation
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [merchant_order_id, amount_minor, webhook_endpoint_id]
+              properties:
+                merchant_order_id: { type: string, minLength: 1, maxLength: 128 }
+                amount_minor: { type: integer, minimum: 1, maximum: 100000000, description: Example amount in USD cents. }
+                webhook_endpoint_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: The original test order and personal simulation link.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APICheckoutSimulation" }
+        '400': { $ref: "#/components/responses/BadRequest" }
+        '401': { $ref: "#/components/responses/Unauthorized" }
+        '403': { $ref: "#/components/responses/Forbidden" }
+        '404': { $ref: "#/components/responses/NotFound" }
+        '409': { $ref: "#/components/responses/Conflict" }
+        '410': { $ref: "#/components/responses/Gone" }
+
+  /v1/checkout_simulations/webhook_endpoints:
+    get:
+      summary: List own active Test webhook endpoints eligible for checkout simulations.
+      description: Lists existing endpoints subscribed to payment.settled or with the default empty event list, and never returns signing secrets.
+      operationId: listAPICheckoutSimulationWebhookEndpoints
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Eligible endpoints of the key's merchant.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [endpoint_id, origin]
+                      properties:
+                        endpoint_id: { type: string, format: uuid }
+                        origin: { type: string, format: uri, description: Only the scheme and host with its port. }
+        '401': { $ref: "#/components/responses/Unauthorized" }
+        '403': { $ref: "#/components/responses/Forbidden" }
+
+  /v1/checkout_simulations/{id}:
+    get:
+      summary: Read an unexpired simulated order of the authenticated Test API key's merchant.
+      operationId: getAPICheckoutSimulation
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Test order and, once confirmed, its stable receipt and webhook event identity.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APICheckoutSimulation" }
+        '401': { $ref: "#/components/responses/Unauthorized" }
+        '403': { $ref: "#/components/responses/Forbidden" }
+        '404': { $ref: "#/components/responses/NotFound" }
+        '410': { $ref: "#/components/responses/Gone" }
+
+  /v1/checkout_simulations/{id}/confirm:
+    post:
+      summary: Confirm the same money-free order without opening a browser.
+      description: |
+        Send no JSON body or new idempotency key. Retrying this order's
+        confirmation and confirming it through the public simulation link
+        share one atomic receipt and one signed payment.simulated event.
+        The event has mode test, state simulated, test_event true and
+        simulation true. It carries the order and receipt IDs, the
+        merchant order reference and amount in USD cents, and no payment ID.
+        A disabled Test webhook endpoint stops confirmation so it can be
+        retried after restoration. HTTP 200 confirms creation of the
+        receipt and queued event. HTTP delivery follows separately.
+        Read the order to retrieve the endpoint ID and personal link.
+        Never credit a player or fulfil an order from a simulation.
+      operationId: confirmAPICheckoutSimulation
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Completed simulation with the same stable receipt and webhook event identity on every repeat.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APICheckoutSimulation" }
+        '400': { $ref: "#/components/responses/BadRequest" }
+        '401': { $ref: "#/components/responses/Unauthorized" }
+        '403': { $ref: "#/components/responses/Forbidden" }
+        '404': { $ref: "#/components/responses/NotFound" }
+        '409': { $ref: "#/components/responses/Conflict" }
+        '410': { $ref: "#/components/responses/Gone" }
+
+  /v1/webhook_endpoints/{id}/missed-events:
+    get:
+      operationId: listMissedSettlementEvents
+      summary: Read a signed page of provable settlement events with no prior delivery.
+      description: |
+        The active endpoint must belong to the authenticated merchant and mode
+        and accept payment.settled. Results are ordered by settlement evidence
+        time and payment UUID, ascending. The lower bound is inclusive, the
+        first page fixes the exclusive upper time bound as as_of, and each
+        page checks presently confirmed evidence and prior deliveries.
+        This is a reconciliation page, not a webhook. Match the payment
+        and order to your records. Credit each deposit at most once.
+        To request delivery, use the dashboard with an authorized account.
+        For a previous delivery use the delivery history instead.
+        Follow next_cursor even when a page is empty. Restart without a cursor
+        to read a fresh upper bound. Reuse the same since value on every page.
+
+        The timestamp is RFC3339 UTC. Verify the lowercase hex HMAC-SHA256 of
+        timestamp + "." + exact raw response bytes with the current endpoint secret.
+        During an existing rotation overlap the previous secret also signs the page.
+      security:
+        - dashboardSession: []
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/WebhookEndpointID"
+        - { name: since, in: query, required: true, description: "RFC3339 timestamp within the past 90 days.", schema: { type: string, format: date-time } }
+        - { name: cursor, in: query, schema: { type: string, maxLength: 1024 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+      responses:
+        '200':
+          description: A signed JSON page of eligible settlements.
+          headers:
+            X-ChainMore-Timestamp: { schema: { type: string, format: date-time } }
+            X-ChainMore-Signature: { schema: { type: string } }
+            X-ChainMore-Signature-Previous: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [events, as_of]
+                properties:
+                  as_of: { type: string, format: date-time }
+                  next_cursor: { type: string }
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      required: [payment_id, event_id, event_type, occurred_at, amount_minor, currency, asset]
+                      properties:
+                        payment_id: { type: string, format: uuid }
+                        event_id: { type: string }
+                        event_type: { type: string, enum: [payment.settled] }
+                        occurred_at: { type: string, format: date-time }
+                        merchant_order_id: { type: string }
+                        amount_minor: { type: integer, format: int64 }
+                        currency: { type: string }
+                        asset: { type: string }
+        '400': { description: "Invalid time, cursor, or ineligible endpoint." }
+        '401': { $ref: "#/components/responses/Unauthorized" }
+        '404': { $ref: "#/components/responses/NotFound" }
+
   /v1/checkout/links:
     post:
       summary: Create a checkout link.
@@ -4349,8 +4797,18 @@ paths:
         rail and binds the link to it exactly once. No payment row exists
         until the customer chooses. The `checkout_token` (cl_ prefix) is
         returned once; the checkout URL is `<checkout origin>/checkout/?token=<checkout_token>`.
-        Stablecoin rails settle a USD-priced amount at par in six-decimal
-        base units; there is no foreign exchange.
+        A USD link is priced in cents. Use the receipt’s core_receipt.decimals
+        for the on-chain amounts, including 18 for USDT on BNB Smart Chain.
+
+        A bound link whose payment never started continues after its checkout
+        expired, on the same payment, while the link is valid. A new link
+        for an order leaves other links for that order active.
+        If the URL was lost before sharing, repeat the identical POST with
+        the original key to get the ID. A 200 contains no token. For an open
+        link, withdraw it first. Only after 204 create one replacement with
+        a new key and the same order ID. Serialize this per order, persist
+        that replacement key before use and discard late original replies.
+        If already shared, bound or uncertain, reconcile the order first.
       operationId: createCheckoutLink
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -4368,15 +4826,44 @@ paths:
               schema: { $ref: "#/components/schemas/CheckoutLink" }
         '200':
           description: Replayed under the same Idempotency-Key with identical facts (the token is not echoed again).
+          headers:
+            Checkout-Recovery:
+              description: Guidance for a lost URL on an open link only.
+              schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CheckoutLink" }
         '400': { $ref: "#/components/responses/BadRequest" }
         '401': { $ref: "#/components/responses/Unauthorized" }
+        '410':
+          description: The merchant withdrew this payment link (checkout_link_canceled).
 
   /v1/checkout/links/{id}:
+    delete:
+      summary: Withdraw one unused API checkout link.
+      operationId: cancelCheckoutLink
+      description: |
+        Supply the original creation Idempotency-Key and the exact link ID
+        under the same merchant and mode. This invalidates only this URL.
+        It never cancels a payment. Retry a lost DELETE response with the
+        same ID and key. Do not replace the link on any error.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CorrelationID"
+      responses:
+        '204':
+          description: The specified link is withdrawn, including a repeated withdrawal.
+        '400': { $ref: "#/components/responses/BadRequest" }
+        '401': { $ref: "#/components/responses/Unauthorized" }
+        '404': { $ref: "#/components/responses/NotFound" }
+        '409': { $ref: "#/components/responses/Conflict" }
     get:
       summary: Read a checkout link and, once bound, the payment or intent it points to.
+      description: |
+        Returns `expired` when an unbound link reaches its expiry and can no
+        longer be selected. A bound link retains its state and payment
+        reference. The response is not cached.
       operationId: getCheckoutLink
       parameters:
         - name: id
@@ -4392,7 +4879,8 @@ paths:
               schema: { $ref: "#/components/schemas/CheckoutLink" }
         '401': { $ref: "#/components/responses/Unauthorized" }
         '404': { $ref: "#/components/responses/NotFound" }
-
+        '410':
+          description: The merchant withdrew this payment link (checkout_link_canceled).
 
   /v1/checkout/widget/stablecoin/quote:
     post:
@@ -6166,8 +6654,8 @@ paths:
   # Merchant Integration control plane (IDX-I3 - self-service lifecycle)
   #
   # These endpoints take only a dashboard login token (dashboardSession).
-  # The one exception is POST /v1/webhook_endpoints/{id}/test, which also
-  # takes a merchant API key. The merchant and the mode come from the
+  # The test action and the missed-events list also
+  # accept a merchant API key. The merchant and the mode come from the
   # credential; the caller cannot set the mode (IDX-I2).
   # -------------------------------------------------------------------------
   /v1/keys:
@@ -6883,6 +7371,44 @@ paths:
 # Webhooks (informational; body shape for merchant-side verifiers)
 # ---------------------------------------------------------------------------
 webhooks:
+  payment.simulated:
+    post:
+      summary: Signed result of a money-free Test simulation.
+      description: |
+        Verify the signature and timestamp as for payment.settled. Match the
+        order, receipt and event IDs to the simulation response. Acknowledge
+        delivery without crediting a player, shipping goods or booking income.
+        No funds moved and there is no payment ID.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [schema_version, event_type, event_id, order_id, merchant_id, merchant_order_id, receipt_id, occurred_at, mode, state, test_event, simulation, amount]
+              properties:
+                schema_version: { type: integer, const: 1 }
+                event_type: { type: string, const: payment.simulated }
+                event_id: { type: string }
+                order_id: { type: string, format: uuid }
+                merchant_id: { type: string }
+                merchant_order_id: { type: string }
+                receipt_id: { type: string, format: uuid }
+                occurred_at: { type: string, format: date-time }
+                mode: { type: string, const: test }
+                state: { type: string, const: simulated }
+                test_event: { type: boolean, const: true }
+                simulation: { type: boolean, const: true }
+                amount:
+                  type: object
+                  required: [minor, currency]
+                  properties:
+                    minor: { type: integer, minimum: 1, description: Simulated USD cents. }
+                    currency: { type: string, const: USD }
+      responses:
+        '2XX':
+          description: Test delivery acknowledged.
   payment.settled:
     post:
       summary: Sent when a payment reaches its settled terminal state.
