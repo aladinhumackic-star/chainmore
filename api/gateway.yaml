@@ -4817,6 +4817,9 @@ paths:
         A bound link whose payment never started continues after its checkout
         expired, on the same payment, while the link is valid. A new link
         for an order leaves other links for that order active.
+        On 429 or 503 respect Retry-After when present, otherwise back off.
+        Retry the identical POST in the same account and mode, retaining both
+        merchant_order_id and Idempotency-Key. Bound retries, then reconcile.
         If the URL was lost before sharing, repeat the identical POST with
         the original key to get the ID. A 200 contains no token. For an open
         link, withdraw it first. Only after 204 create one replacement with
@@ -4849,6 +4852,13 @@ paths:
               schema: { $ref: "#/components/schemas/CheckoutLink" }
         '400': { $ref: "#/components/responses/BadRequest" }
         '401': { $ref: "#/components/responses/Unauthorized" }
+        '429': { $ref: "#/components/responses/RateLimited" }
+        '503':
+          description: Service temporarily unavailable. Retry the same link request as described above.
+          headers:
+            Retry-After:
+              description: Minimum delay in seconds if supplied.
+              schema: { type: integer, minimum: 0 }
         '410':
           description: The merchant withdrew this payment link (checkout_link_canceled).
 
