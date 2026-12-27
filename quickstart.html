@@ -219,8 +219,8 @@ cd deposit
 python3 -m unittest -v test_receiver</code></pre>
 <p>The tests run locally without a wallet or API key. To start the receiver and send the same event twice, follow the README.</p>
 <ol>
-<li><strong>Verify before accepting.</strong> Check the timestamp, signature over the raw body, merchant and mode. Save the event before returning 2xx.</li>
-<li><strong>Match the order.</strong> Check the payment ID, asset and invoice amount. A $1 link paid in USDC means 1,000,000 units.</li>
+<li><strong>Verify before accepting.</strong> Ordinary payment events omit <code>mode</code>. Separate test and live by endpoint, signing secret and order records. Check the timestamp, signature over the raw body and merchant. Save the event before returning 2xx.</li>
+<li><strong>Match the order.</strong> The player chooses how to pay at checkout. Match the verified notification to the saved order, payment ID, token and invoice amount. A $1 link paid in USDC means 1,000,000 units.</li>
 <li><strong>Credit once.</strong> Record the ledger entry and balance change in one transaction. A replay can have a new event ID. Keep one credit per order.</li>
 </ol>
 </section>

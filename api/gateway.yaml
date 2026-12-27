@@ -1333,6 +1333,10 @@ components:
 
     CheckoutLinkCreateRequest:
       type: object
+      description: |
+        The player chooses how to pay at checkout. A USD link does not fix a network.
+        For settlement, match the verified notification to the saved order, payment ID,
+        token and amount. Use the receipt to reconcile the network and route.
       required: [amount_minor, currency]
       properties:
         amount_minor: { type: integer, format: int64, minimum: 1, description: "Minor units of currency (USD/EUR cents)." }
@@ -3882,7 +3886,11 @@ components:
     WebhookEvent:
       type: object
       description: |
-        Body of the `payment.*` events. The signature is HMAC-SHA256 with
+        Ordinary payment notifications omit `mode`. Separate test and live by
+        endpoint, signing secret and order records. Verify with the receiving
+        endpoint's secret. Never grant real credit for test events or simulations.
+        See the separate schema for `payment.simulated`.
+        The signature is HMAC-SHA256 with
         the endpoint's `whsec_*` secret over the `X-ChainMore-Timestamp`
         header value, a dot, and the exact raw body bytes; it is carried
         in the `X-ChainMore-Signature` header as lowercase hex. While a
@@ -3894,7 +3902,7 @@ components:
         Delivery is at least once: a retried delivery carries the same
         `event_id`, so dedupe by it. Existing fields keep their name and
         meaning; new fields may be added.
-      required: [schema_version, event_type, occurred_at, payment_id, merchant_id, state, amount]
+      required: [schema_version, event_type, event_id, occurred_at, payment_id, merchant_id, state, amount]
       properties:
         schema_version:
           type: integer
@@ -3920,7 +3928,7 @@ components:
             `funds_confirmation_revoked`.
         failure_code:
           type: string
-          description: "Machine-readable reason of `payment.expired`; absent otherwise."
+          description: "Reason for a failed or expired payment, when supplied."
         amount:
           type: object
           description: |
@@ -3929,7 +3937,7 @@ components:
             further transfer; that one is in `transfer`.
           required: [minor, currency]
           properties:
-            minor: { type: integer, format: int64 }
+            minor: { type: integer, format: int64, description: "Requested amount in currency units scaled to six decimals for USDC and USDT, including USDT on BNB Chain." }
             currency: { type: string }
             asset: { type: string }
         transfer:
@@ -4779,7 +4787,13 @@ paths:
                         event_type: { type: string, enum: [payment.settled] }
                         occurred_at: { type: string, format: date-time }
                         merchant_order_id: { type: string }
-                        amount_minor: { type: integer, format: int64 }
+                        amount_minor:
+                          type: integer
+                          format: int64
+                          description: |
+                            Requested amount before fees in units of currency. USDC and USDT
+                            use six decimals, including USDT on BNB Chain. A USD 10 link
+                            created with 1000 cents and paid in USDC reports 10000000 here.
                         currency: { type: string }
                         asset: { type: string }
         '400': { description: "Invalid time, cursor, or ineligible endpoint." }
@@ -7422,7 +7436,13 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookEvent"
+                - type: object
+                  properties:
+                    event_type: { const: payment.settled }
+                    state: { const: settled }
       responses:
         '2XX':
           description: Delivery acknowledged.
@@ -7433,7 +7453,13 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookEvent"
+                - type: object
+                  properties:
+                    event_type: { const: payment.failed }
+                    state: { const: failed }
       responses:
         '2XX':
           description: Delivery acknowledged.
@@ -7451,7 +7477,13 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookEvent"
+                - type: object
+                  properties:
+                    event_type: { const: payment.expired }
+                    state: { const: expired }
       responses:
         '2XX':
           description: Delivery acknowledged.
@@ -7473,7 +7505,14 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookEvent"
+                - type: object
+                  required: [transfer]
+                  properties:
+                    event_type: { const: payment.late_payment_received }
+                    state: { const: late_payment_received }
       responses:
         '2XX':
           description: Delivery acknowledged.
@@ -7506,7 +7545,18 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookEvent"
+                - type: object
+                  required: [transfer]
+                  properties:
+                    event_type: { const: payment.funds_observed }
+                    state: { const: funds_observed }
+                    transfer:
+                      type: object
+                      required: [asset]
+            example: {"schema_version": 1, "event_type": "payment.funds_observed", "event_id": "98f4a7b4-046b-4579-8530-773b71d151ef", "occurred_at": "2026-12-27T07:30:48.049909Z", "payment_id": "f116b70f-9919-47da-9c64-1be165655dd7", "merchant_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "merchant_order_id": "deposit-f21eeb67d4794754bc102556fe74de64", "state": "funds_observed", "amount": {"minor": 10000000, "currency": "USDC", "asset": "USDC"}, "transfer": {"chain_id": 8453, "tx_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "log_index": 1, "amount_atomic": "10000000", "amount_decimals": 6, "asset": "USDC"}}
       responses:
         '2XX':
           description: Delivery acknowledged.
@@ -7524,7 +7574,14 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookEvent"
+                - type: object
+                  properties:
+                    event_type: { const: payment.funds_observation_revoked }
+                    state: { const: funds_observation_revoked }
+            example: {"schema_version": 1, "event_type": "payment.funds_observation_revoked", "event_id": "904a8fd3-da37-403a-9ed4-01d849adb6dd", "occurred_at": "2026-12-27T07:30:48.052885Z", "payment_id": "f116b70f-9919-47da-9c64-1be165655dd7", "merchant_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "merchant_order_id": "deposit-f21eeb67d4794754bc102556fe74de64", "state": "funds_observation_revoked", "amount": {"minor": 10000000, "currency": "USDC", "asset": "USDC"}}
       responses:
         '2XX':
           description: Delivery acknowledged.
@@ -7562,7 +7619,17 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookEvent"
+                - type: object
+                  required: [transfer]
+                  properties:
+                    event_type: { const: payment.funds_confirmed }
+                    state: { const: funds_confirmed }
+                    transfer:
+                      type: object
+                      required: [asset]
       responses:
         '2XX':
           description: Delivery acknowledged.
@@ -7597,7 +7664,13 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookEvent"
+                - type: object
+                  properties:
+                    event_type: { const: payment.funds_confirmation_revoked }
+                    state: { const: funds_confirmation_revoked }
       responses:
         '2XX':
           description: Delivery acknowledged.
@@ -7623,7 +7696,13 @@ webhooks:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/WebhookEvent" }
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/WebhookEvent"
+                - type: object
+                  properties:
+                    event_type: { const: payment.delivery_delayed }
+                    state: { const: delivery_delayed }
       responses:
         '2XX':
           description: Delivery acknowledged.
